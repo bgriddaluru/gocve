@@ -101,3 +101,31 @@ func NewRemediationResult() RemediationResult {
 		Report: NewReport("remediate"), Changes: []RemediationChange{}, Skipped: []SkippedFinding{},
 	}
 }
+
+func (r *RemediationResult) RecordChange(modulePath string, finding Finding) {
+	for i := range r.Changes {
+		change := &r.Changes[i]
+		if change.Module == modulePath && change.Package == finding.Package {
+			change.RequestedVersion = finding.FixedVersion
+			change.VulnerabilityIDs = append(change.VulnerabilityIDs, finding.VulnerabilityID)
+			return
+		}
+	}
+
+	r.Changes = append(r.Changes, RemediationChange{
+		Module:           modulePath,
+		Package:          finding.Package,
+		PreviousVersion:  finding.InstalledVersion,
+		RequestedVersion: finding.FixedVersion,
+		VulnerabilityIDs: []string{finding.VulnerabilityID},
+	})
+}
+
+func (r *RemediationResult) AddSkipped(modulePath string, finding Finding, reason string) {
+	r.Skipped = append(r.Skipped, SkippedFinding{
+		Module:          modulePath,
+		Package:         finding.Package,
+		VulnerabilityID: finding.VulnerabilityID,
+		Reason:          reason,
+	})
+}

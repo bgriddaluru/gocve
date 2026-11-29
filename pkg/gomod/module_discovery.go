@@ -8,7 +8,7 @@ import (
 	"github.com/bgriddaluru/gocve/pkg/models"
 )
 
-func (g *GoMod) DiscoverModuleLayout(ctx context.Context, root string, excludeDirs []string) (*models.ModuleLayout, error) {
+func (g *GoMod) DiscoverModules(ctx context.Context, root string, excludeDirs []string) (*models.ModulesList, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -67,22 +67,13 @@ func (g *GoMod) DiscoverModuleLayout(ctx context.Context, root string, excludeDi
 		return nil, err
 	}
 
-	moduleLayout := models.ModuleLayout{}
-
-	// Initialize workspaces in moduleLayout based on workspaceDirs
-	moduleLayout.InitializeWorkspaces(workspaceDirs)
+	moduleLayout := models.ModulesList{}
 
 	for _, moduleDir := range moduleDirs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		workspaceName := modulesToWorkspaceMap[moduleDir]
-		g.logger.Debug("Processing module: ", moduleDir, " workspace: "+workspaceName)
-		if workspaceName == "" {
-			moduleLayout.AddModuleToNonWorkspace(moduleDir)
-		} else {
-			moduleLayout.AddModuleToWorkspace(moduleDir, workspaceName)
-		}
+		moduleLayout = append(moduleLayout, models.ModuleInfo{
+			Path:          moduleDir,
+			WorkspacePath: modulesToWorkspaceMap[moduleDir],
+		})
 	}
 
 	return &moduleLayout, nil

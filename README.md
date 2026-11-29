@@ -204,9 +204,10 @@ Remediation reports contain `changes` and `skipped`:
 
 Each change groups successful `go get` requests by module and package.
 `previous_version` is the scanned version, `requested_version` is the last
-successfully requested upgrade target, and `resolved_version` is the selected
-module version reported by `go list -m -json all` after processing, including tidy
-and workspace sync. If tidy removes an unused dependency, `removed` is `true`
+successfully requested upgrade target, and `resolved_version` is the dependency
+version read by the existing Go module parser from `go.mod` after processing,
+including tidy and workspace sync. If a dependency is absent from that module's
+requirements, `removed` is `true`
 and `resolved_version` is `null`. The resolved version is also `null` if version
 resolution fails, in which case the report includes an error. Other dependencies
 changed indirectly by Go are not enumerated.

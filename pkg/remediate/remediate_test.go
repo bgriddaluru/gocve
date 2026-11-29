@@ -33,7 +33,7 @@ func remediationFindings() map[string]*models.PackageVulnerability {
 		"a": {
 			PackageName: "example.com/a", InstalledVersion: "v1.0.0",
 			VulnSummary: map[string]*models.PackageVulnerabilitySummary{
-				"GO-A": {ID: "GO-A", Severity: "HIGH", FixedVersion: "1.2.0"},
+				"GO-A": {ID: "GO-A", Severity: "HIGH", FixedVersion: "v1.2.0"},
 				"GO-B": {ID: "GO-B", Severity: "HIGH", FixedVersion: "v1.3.0"},
 			},
 		},
@@ -58,8 +58,9 @@ func TestRemediationResult(t *testing.T) {
 			t.Fatalf("unexpected module: %s", dir)
 		}
 		commands = append(commands, strings.Join(args, " "))
-		if args[0] == "list" {
-			return []byte(`{"Path":"example.com/a","Version":"v1.4.0"}`), nil
+		if args[0] == "mod" && args[1] == "tidy" {
+			return nil, os.WriteFile(filepath.Join(dir, "go.mod"),
+				[]byte("module example.com/test\nrequire example.com/a v1.4.0\n"), 0600)
 		}
 		return nil, nil
 	}
@@ -80,7 +81,7 @@ func TestRemediationResult(t *testing.T) {
 	want := []string{
 		"mod download example.com/a@v1.2.0", "get example.com/a@v1.2.0",
 		"mod download example.com/a@v1.3.0", "get example.com/a@v1.3.0",
-		"mod tidy", "list -m -json all",
+		"mod tidy",
 	}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %v, want %v", commands, want)
@@ -100,15 +101,21 @@ func TestRemediationPartialResults(t *testing.T) {
 				return remediationFindings(), nil
 			})
 			failure := errors.New("operation failed")
+			if stage == "resolve_versions" {
+				failure = os.ErrNotExist
+			}
 			r.runGo = func(_ context.Context, _ *logger.Logger, _ string, args ...string) ([]byte, error) {
 				if (stage == "upgrade" && args[0] == "get" && args[1] == "example.com/a@v1.3.0") ||
 					(stage == "tidy" && args[0] == "mod" && args[1] == "tidy") ||
-					(stage == "workspace_sync" && args[0] == "work") ||
-					(stage == "resolve_versions" && args[0] == "list") {
+					(stage == "workspace_sync" && args[0] == "work") {
 					return nil, failure
 				}
-				if args[0] == "list" {
-					return []byte(`{"Path":"example.com/a","Version":"v1.2.0"}`), nil
+				if args[0] == "get" {
+					return nil, os.WriteFile(filepath.Join(r.config.Path, "go.mod"),
+						[]byte("module example.com/test\nrequire example.com/a v1.2.0\n"), 0600)
+				}
+				if stage == "resolve_versions" && args[0] == "mod" && args[1] == "tidy" {
+					return nil, os.Remove(filepath.Join(r.config.Path, "go.mod"))
 				}
 				return nil, nil
 			}
@@ -129,15 +136,15 @@ func TestRemediationPartialResults(t *testing.T) {
 }
 
 func TestRemediationVersionResolutionErrors(t *testing.T) {
-	for _, output := range []string{"not JSON", "", `{}`, `{"Path":"example.com/a"}`} {
-		t.Run(output, func(t *testing.T) {
+	for _, content := range []string{"not a module file", "module example.com/test\nrequire example.com/a\n"} {
+		t.Run(content, func(t *testing.T) {
 			r := testRemediator(t)
 			r.scanner = moduleScannerFunc(func(context.Context, string) (map[string]*models.PackageVulnerability, error) {
 				return remediationFindings(), nil
 			})
 			r.runGo = func(_ context.Context, _ *logger.Logger, _ string, args ...string) ([]byte, error) {
-				if args[0] == "list" {
-					return []byte(output), nil
+				if args[0] == "mod" && args[1] == "tidy" {
+					return nil, os.WriteFile(filepath.Join(r.config.Path, "go.mod"), []byte(content), 0600)
 				}
 				return nil, nil
 			}
@@ -150,21 +157,77 @@ func TestRemediationVersionResolutionErrors(t *testing.T) {
 	}
 }
 
+func TestResolveChangesFromGoMod(t *testing.T) {
+	r := testRemediator(t)
+	if err := os.WriteFile(filepath.Join(r.config.Path, "go.mod"), []byte(
+		"module example.com/test\nrequire (\nexample.com/a v1.4.0\nexample.com/b v1.5.0 // indirect\n)\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.runGo = func(context.Context, *logger.Logger, string, ...string) ([]byte, error) {
+		t.Fatal("version resolution must not run Go commands")
+		return nil, nil
+	}
+	result := models.NewRemediationResult()
+	for _, pkg := range []string{"example.com/a", "example.com/b", "example.com/removed"} {
+		result.RecordChange(r.config.Path, models.Finding{
+			Package: pkg, InstalledVersion: "v1.0.0", FixedVersion: "v1.2.0",
+		})
+	}
+	if err := r.updateResolvedVersionInResult(context.Background(), &result); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"v1.4.0", "v1.5.0"} {
+		change := result.Changes[i]
+		if change.ResolvedVersion == nil || *change.ResolvedVersion != want || change.Removed {
+			t.Fatalf("incorrect resolved change: %+v, want %s", change, want)
+		}
+	}
+	if change := result.Changes[2]; !change.Removed || change.ResolvedVersion != nil {
+		t.Fatalf("incorrect removed change: %+v", change)
+	}
+}
+
 func TestRemediationReportsDependencyRemovedByTidy(t *testing.T) {
 	r := testRemediator(t)
 	r.scanner = moduleScannerFunc(func(context.Context, string) (map[string]*models.PackageVulnerability, error) {
 		return remediationFindings(), nil
 	})
 	r.runGo = func(_ context.Context, _ *logger.Logger, _ string, args ...string) ([]byte, error) {
-		if args[0] == "list" {
-			return []byte(`{"Path":"example.com/test","Main":true}`), nil
-		}
 		return nil, nil
 	}
 	result, err := r.Remediate(context.Background())
 	if err != nil || !result.Completed || len(result.Changes) != 1 ||
 		!result.Changes[0].Removed || result.Changes[0].ResolvedVersion != nil {
 		t.Fatalf("removed dependency was not reported: %+v, %v", result, err)
+	}
+}
+
+func TestResolveChangesCachesModuleErrors(t *testing.T) {
+	r := testRemediator(t)
+	missing := t.TempDir()
+	if err := os.WriteFile(filepath.Join(r.config.Path, "go.mod"),
+		[]byte("module example.com/test\nrequire example.com/a v1.4.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := models.NewRemediationResult()
+	for _, module := range []string{missing, r.config.Path, missing} {
+		result.Changes = append(result.Changes, models.RemediationChange{
+			Module: module, Package: "example.com/a",
+		})
+	}
+	err := r.updateResolvedVersionInResult(context.Background(), &result)
+	if !errors.Is(err, os.ErrNotExist) || len(result.Errors) != 1 ||
+		result.Errors[0].Stage != "resolve_versions" || result.Errors[0].Module != missing {
+		t.Fatalf("module error must be reported once: %+v, %v", result, err)
+	}
+	change := result.Changes[1]
+	if change.ResolvedVersion == nil || *change.ResolvedVersion != "v1.4.0" {
+		t.Fatalf("valid module was not resolved: %+v", change)
+	}
+	for _, i := range []int{0, 2} {
+		if change := result.Changes[i]; change.ResolvedVersion != nil || change.Removed {
+			t.Fatalf("failed read produced a resolved change: %+v", change)
+		}
 	}
 }
 

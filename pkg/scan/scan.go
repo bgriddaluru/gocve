@@ -46,7 +46,7 @@ func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error
 	}
 	// Detect module layout and gather packages
 	moduleClient := gomod.NewClient(s.logger)
-	moduleLayout, err := moduleClient.DiscoverModuleLayout(ctx, s.config.Path, s.config.SkipDirs)
+	modulesList, err := moduleClient.DiscoverModules(ctx, s.config.Path, s.config.SkipDirs)
 	if err != nil {
 		s.logger.Error("Failed to discover module layout:", err)
 		result.AddError("discover", "", "", err)
@@ -68,23 +68,12 @@ func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error
 	}
 
 	// Workspace modules
-	for _, ws := range moduleLayout.Workspaces {
-		s.logger.Debug("Workspace:", ws.Path)
-		s.logger.Debug("====================================")
-		for _, mod := range ws.Modules {
-			if err := scanModule(mod.Path); err != nil {
-				return result, err
-			}
-		}
-	}
-
-	for _, mod := range moduleLayout.StandaloneModules {
-		s.logger.Debug("Standalone Module:", mod.Path)
-		s.logger.Debug("====================================")
+	for _, mod := range *modulesList {
+		s.logger.Debug("Module Path:", mod.Path)
+		s.logger.Debug(" Workspace Path:", mod.WorkspacePath)
 		if err := scanModule(mod.Path); err != nil {
 			return result, err
 		}
-
 	}
 
 	if err := ctx.Err(); err != nil {

@@ -47,19 +47,17 @@ func (a *Advisory) QueryVulnerabilities(ctx context.Context, packages []models.P
 		return nil, err
 	}
 
-	a.printPackageVulnerabilities(pkgVulns)
-
 	err = a.EnrichWithVulnerabilityAliases(ctx, pkgVulns)
 	if err != nil {
 		return nil, err
 	}
 
-	a.printPackageVulnerabilities(pkgVulns)
-
 	err = a.EnrichWithFixedVersionAndSeverity(ctx, pkgVulns)
 	if err != nil {
 		return nil, err
 	}
+
+	a.printPackageVulnerabilities(pkgVulns)
 	return pkgVulns, err
 }
 
@@ -169,6 +167,9 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, pkgVul
 				return fmt.Errorf("calculate severity score: %w", err)
 			}
 
+			if fixedVersion != "" && !strings.HasPrefix(fixedVersion, "v") {
+				fixedVersion = "v" + fixedVersion
+			}
 			vulnSummary.FixedVersion = fixedVersion
 			vulnSummary.Severity = severityStr
 		}
@@ -193,7 +194,7 @@ func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID string) 
 func (a *Advisory) printPackageVulnerabilities(pkgVulns map[string]*models.PackageVulnerability) {
 	for _, p := range pkgVulns {
 		for vulnID, vulnSummary := range p.VulnSummary {
-			a.logger.Debug("CVE:", vulnID, "Severity:", vulnSummary.Severity, "Package:", p.PackageName, "Installed:", p.InstalledVersion, "Fixed:", vulnSummary.FixedVersion, "Aliases:", vulnSummary.Aliases)
+			a.logger.Debug("CVE:", vulnID, "Severity:", vulnSummary.Severity, "Package:", p.PackageName, "Installed Version:", p.InstalledVersion, "Fixed Version:", vulnSummary.FixedVersion, "Aliases:", vulnSummary.Aliases)
 		}
 	}
 	a.logger.Debug("-----------------------------")
