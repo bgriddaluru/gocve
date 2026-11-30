@@ -3,6 +3,9 @@
 Scan Go repositories for known dependency vulnerabilities and upgrade affected
 dependencies to reported fixed versions.
 
+See the [design document](docs/design.md) for the problem background, solution
+comparison, vulnerability databases, and the tool's architecture and limitations.
+
 ## What it does
 
 - Recursively discovers Go modules (`go.mod`) and workspaces (`go.work`).
