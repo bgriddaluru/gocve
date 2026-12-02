@@ -25,7 +25,7 @@ func testRemediator(t *testing.T) *Remediator {
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/test\n\ngo 1.27.4\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return NewRemediator(models.Config{Path: root})
+	return NewRemediator(models.Config{Path: root, IgnoreUnknownSeverity: true})
 }
 
 func remediationFindings() map[string]*models.PackageVulnerability {
@@ -85,6 +85,32 @@ func TestRemediationResult(t *testing.T) {
 	}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %v, want %v", commands, want)
+	}
+}
+
+func TestSkipVulnerabilityUnknownSeverity(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		severity              string
+		ignoreUnknownSeverity bool
+		wantReason            string
+	}{
+		{"unknown severity included by default", "UNKNOWN", false, ""},
+		{"unknown severity skipped when configured", "UNKNOWN", true, "unknown_severity"},
+		{"case insensitive unknown severity", "unknown", true, "unknown_severity"},
+		{"known severity retained", "HIGH", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := testRemediator(t)
+			r.config.IgnoreUnknownSeverity = tc.ignoreUnknownSeverity
+			reason, skip := r.skipVulnerability(models.Finding{
+				VulnerabilityID: "GO-D", Severity: tc.severity, FixedVersion: "v1.2.0",
+			})
+			if reason != tc.wantReason || skip != (tc.wantReason != "") {
+				t.Fatalf("got reason %q, skip %t; want reason %q, skip %t",
+					reason, skip, tc.wantReason, tc.wantReason != "")
+			}
+		})
 	}
 }
 

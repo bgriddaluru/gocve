@@ -144,21 +144,36 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, pkgVul
 	// Enrich package summary details
 	for _, pkg := range pkgVulns {
 		for vulnID, vulnSummary := range pkg.VulnSummary {
-			goVulnID, cveVulnID := findVulnerabilityIDs(vulnID, vulnSummary.Aliases)
+			goVulnID, cveVulnID, ghsaVulnID := findVulnerabilityIDs(vulnID, vulnSummary.Aliases)
 
+			if cveVulnID == "" {
+				// Skip filling the fixed version if there is no associated CVE ID for GO and GHSA vulnerabilities
+				continue
+			}
 			cveVulnDetail, err := a.provider.GetVulnerability(ctx, cveVulnID)
 			if err != nil {
 				return fmt.Errorf("get vulnerability from cache: %w", err)
 			}
-			goVulnDetail, err := a.provider.GetVulnerability(ctx, goVulnID)
-			if err != nil {
-				return fmt.Errorf("get vulnerability from cache: %w", err)
-			}
-
-			// Find fixed version from Go vulnerability details
-			fixedVersion, err := fixedversion.Find(goVulnDetail.Affected, pkg.PackageName, pkg.InstalledVersion)
-			if err != nil {
-				return fmt.Errorf("find fixed version for %s@%s: %w", pkg.PackageName, pkg.InstalledVersion, err)
+			var fixedVersion string
+			if goVulnID != "" {
+				goVulnDetail, err := a.provider.GetVulnerability(ctx, goVulnID)
+				if err != nil {
+					return fmt.Errorf("get vulnerability from cache: %w", err)
+				}
+				// Find fixed version from Go vulnerability details
+				fixedVersion, err = fixedversion.Find(goVulnDetail.Affected, pkg.PackageName, pkg.InstalledVersion)
+				if err != nil {
+					return fmt.Errorf("find fixed version for %s@%s: %w", pkg.PackageName, pkg.InstalledVersion, err)
+				}
+			} else if ghsaVulnID != "" {
+				ghsaVulnDetail, err := a.provider.GetVulnerability(ctx, ghsaVulnID)
+				if err != nil {
+					return fmt.Errorf("get vulnerability from cache: %w", err)
+				}
+				fixedVersion, err = fixedversion.Find(ghsaVulnDetail.Affected, pkg.PackageName, pkg.InstalledVersion)
+				if err != nil {
+					return fmt.Errorf("find fixed version for %s@%s: %w", pkg.PackageName, pkg.InstalledVersion, err)
+				}
 			}
 
 			// Caluclate severity for the vulnerability
@@ -177,18 +192,20 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, pkgVul
 	return nil
 }
 
-func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID string) {
+func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID, ghsaID string) {
 	for _, id := range append([]string{vulnID}, aliases...) {
 		if cveID == "" && strings.HasPrefix(id, "CVE-") {
 			cveID = id
 		} else if goID == "" && strings.HasPrefix(id, "GO-") {
 			goID = id
+		} else if ghsaID == "" && strings.HasPrefix(id, "GHSA-") {
+			ghsaID = id
 		}
-		if goID != "" && cveID != "" {
+		if goID != "" && cveID != "" && ghsaID != "" {
 			break
 		}
 	}
-	return goID, cveID
+	return goID, cveID, ghsaID
 }
 
 func (a *Advisory) printPackageVulnerabilities(pkgVulns map[string]*models.PackageVulnerability) {

@@ -198,26 +198,31 @@ func TestEnrichWithVulnerabilityAliasesPropagatesError(t *testing.T) {
 
 func TestFindVulnerabilityIDs(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		id      string
-		aliases []string
-		wantGO  string
-		wantCVE string
+		name     string
+		id       string
+		aliases  []string
+		wantGO   string
+		wantCVE  string
+		wantGHSA string
 	}{
-		{"Go primary", "GO-2026-6107", []string{"BIT-etcd", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"CVE primary", "CVE-2026-73500", []string{"GHSA-example", "GO-2026-6107"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"both from aliases", "GHSA-example", []string{"GO-2026-6107", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"prefer primary CVE", "CVE-2026-73500", []string{"CVE-2026-111497", "GO-2026-6107"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"prefer primary Go", "GO-2026-6107", []string{"GO-2026-6888", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"first matching aliases", "GHSA-example", []string{"GO-2026-6107", "GO-2026-6888", "CVE-2026-73500", "CVE-2026-111497"}, "GO-2026-6107", "CVE-2026-73500"},
-		{"missing Go", "CVE-2026-73500", nil, "", "CVE-2026-73500"},
-		{"missing CVE", "GO-2026-6107", nil, "GO-2026-6107", ""},
-		{"no matching prefixes", "GHSA-example", []string{"x-CVE-2026-73500", "x-GO-2026-6107"}, "", ""},
+		{"Go primary", "GO-2026-6107", []string{"BIT-etcd", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500", ""},
+		{"CVE primary", "CVE-2026-73500", []string{"GHSA-example", "GO-2026-6107"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"both from aliases", "GHSA-example", []string{"GO-2026-6107", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"all from aliases", "OSV-example", []string{"GO-2026-6107", "CVE-2026-73500", "GHSA-example"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"prefer primary CVE", "CVE-2026-73500", []string{"CVE-2026-111497", "GO-2026-6107"}, "GO-2026-6107", "CVE-2026-73500", ""},
+		{"prefer primary Go", "GO-2026-6107", []string{"GO-2026-6888", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500", ""},
+		{"prefer primary GHSA", "GHSA-example", []string{"GHSA-other", "GO-2026-6107", "CVE-2026-73500"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"first matching aliases", "OSV-example", []string{"GO-2026-6107", "GO-2026-6888", "CVE-2026-73500", "CVE-2026-111497", "GHSA-example", "GHSA-other"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"GHSA after Go and CVE", "GO-2026-6107", []string{"CVE-2026-73500", "GHSA-example"}, "GO-2026-6107", "CVE-2026-73500", "GHSA-example"},
+		{"missing Go", "CVE-2026-73500", nil, "", "CVE-2026-73500", ""},
+		{"missing CVE", "GO-2026-6107", nil, "GO-2026-6107", "", ""},
+		{"missing Go and CVE", "GHSA-example", nil, "", "", "GHSA-example"},
+		{"no matching prefixes", "OSV-example", []string{"x-CVE-2026-73500", "x-GO-2026-6107", "x-GHSA-example"}, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			goID, cveID := findVulnerabilityIDs(tc.id, tc.aliases)
-			if goID != tc.wantGO || cveID != tc.wantCVE {
-				t.Fatalf("got (%q, %q), want (%q, %q)", goID, cveID, tc.wantGO, tc.wantCVE)
+			goID, cveID, ghsaID := findVulnerabilityIDs(tc.id, tc.aliases)
+			if goID != tc.wantGO || cveID != tc.wantCVE || ghsaID != tc.wantGHSA {
+				t.Fatalf("got (%q, %q, %q), want (%q, %q, %q)", goID, cveID, ghsaID, tc.wantGO, tc.wantCVE, tc.wantGHSA)
 			}
 		})
 	}

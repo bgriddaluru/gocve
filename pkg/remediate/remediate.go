@@ -115,7 +115,7 @@ func (r *Remediator) skipVulnerability(finding models.Finding) (string, bool) {
 		skip = true
 		reason = "no_fixed_version"
 	}
-	if strings.ToLower(finding.Severity) == "unknown" {
+	if r.config.IgnoreUnknownSeverity && strings.ToLower(finding.Severity) == "unknown" {
 		skip = true
 		reason = "unknown_severity"
 	}
