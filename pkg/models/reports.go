@@ -26,10 +26,10 @@ func (r *Report) AddError(stage, module, pkg string, err error) {
 
 type ScanResult struct {
 	Report
-	Modules []ModuleScanResult `json:"modules"`
+	ModuleResults []ModuleResult `json:"modules"`
 }
 
-type ModuleScanResult struct {
+type ModuleResult struct {
 	Path     string    `json:"path"`
 	Findings []Finding `json:"findings"`
 }
@@ -44,19 +44,22 @@ type Finding struct {
 }
 
 func NewScanResult() ScanResult {
-	return ScanResult{Report: NewReport("scan"), Modules: []ModuleScanResult{}}
+	return ScanResult{Report: NewReport("scan"), ModuleResults: []ModuleResult{}}
 }
 
-func NewModuleScanResult(path string, vulns map[string]*PackageVulnerability) ModuleScanResult {
-	result := ModuleScanResult{Path: path, Findings: []Finding{}}
+func NewModuleScanResult(path string, vulns []*ModuleVulnerabilities) ModuleResult {
+	result := ModuleResult{Path: path, Findings: []Finding{}}
 	for _, pkg := range vulns {
-		for id, summary := range pkg.VulnSummary {
-			aliases := append([]string{}, summary.Aliases...)
+		if pkg == nil {
+			continue
+		}
+		for _, vulnDetail := range pkg.Vulnerabilities {
+			aliases := append([]string{}, vulnDetail.Aliases...)
 			sort.Strings(aliases)
 			result.Findings = append(result.Findings, Finding{
-				Package: pkg.PackageName, InstalledVersion: pkg.InstalledVersion,
-				VulnerabilityID: id, Severity: summary.Severity,
-				FixedVersion: summary.FixedVersion, Aliases: aliases,
+				Package: pkg.Name, InstalledVersion: pkg.Version,
+				VulnerabilityID: vulnDetail.ID, Severity: vulnDetail.Assessment.Severity,
+				FixedVersion: vulnDetail.Assessment.FixedVersion, Aliases: aliases,
 			})
 		}
 	}

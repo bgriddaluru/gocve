@@ -1,4 +1,4 @@
-package gomod
+package gomanifest
 
 import (
 	"context"
@@ -6,9 +6,21 @@ import (
 	"path/filepath"
 
 	"github.com/bgriddaluru/gocve/pkg/models"
+	"github.com/bgriddaluru/gocve/pkg/utils/logger"
+	"golang.org/x/mod/modfile"
 )
 
-func (g *GoMod) DiscoverModules(ctx context.Context, root string, excludeDirs []string) (*models.ModulesList, error) {
+type Client struct {
+	logger *logger.Logger
+}
+
+func New(logger *logger.Logger) *Client {
+	return &Client{
+		logger: logger,
+	}
+}
+
+func (g *Client) GetManifests(ctx context.Context, root string, excludeDirs []string) ([]models.ManifestInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -67,14 +79,76 @@ func (g *GoMod) DiscoverModules(ctx context.Context, root string, excludeDirs []
 		return nil, err
 	}
 
-	moduleLayout := models.ModulesList{}
+	manifestsList := []models.ManifestInfo{}
 
 	for _, moduleDir := range moduleDirs {
-		moduleLayout = append(moduleLayout, models.ModuleInfo{
+		manifestsList = append(manifestsList, models.ManifestInfo{
 			Path:          moduleDir,
 			WorkspacePath: modulesToWorkspaceMap[moduleDir],
 		})
 	}
 
-	return &moduleLayout, nil
+	return manifestsList, nil
+}
+
+func (g *Client) GetModulesFromManifest(manifestPath string) ([]models.Module, error) {
+	data, err := os.ReadFile(filepath.Join(manifestPath, "go.mod"))
+	if err != nil {
+		return nil, err
+	}
+
+	modData, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	packageMap := make(map[string]models.Module)
+	for _, req := range modData.Require {
+		packageMap[req.Mod.Path] = models.Module{
+			Name:     req.Mod.Path,
+			Version:  req.Mod.Version,
+			Indirect: req.Indirect,
+		}
+	}
+
+	for _, rep := range modData.Replace {
+		if rep.Old.Version != "" {
+			dep := packageMap[rep.Old.Path]
+			dep.Version = rep.New.Version
+			packageMap[rep.Old.Path] = dep
+		}
+	}
+
+	packages := make([]models.Module, 0, len(packageMap))
+	for _, pkg := range packageMap {
+		packages = append(packages, pkg)
+	}
+	return packages, nil
+}
+
+func (g *Client) GetModulesFromGoWork(goWorkPath string) ([]string, error) {
+	workData, err := g.ParseGoWork(goWorkPath)
+	if err != nil {
+		return nil, err
+	}
+
+	var modules []string
+	for _, use := range workData.Use {
+		modules = append(modules, use.Path)
+	}
+	return modules, nil
+}
+
+func (g *Client) ParseGoWork(goWorkPath string) (*modfile.WorkFile, error) {
+	data, err := os.ReadFile(goWorkPath)
+	if err != nil {
+		return nil, err
+	}
+
+	workData, err := modfile.ParseWork("go.work", data, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return workData, nil
 }

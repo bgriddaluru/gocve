@@ -10,7 +10,7 @@ import (
 
 	"github.com/bgriddaluru/gocve/pkg/advisory"
 	"github.com/bgriddaluru/gocve/pkg/cache"
-	"github.com/bgriddaluru/gocve/pkg/gomod"
+	"github.com/bgriddaluru/gocve/pkg/gomanifest"
 	"github.com/bgriddaluru/gocve/pkg/models"
 	"github.com/bgriddaluru/gocve/pkg/scan"
 	"github.com/bgriddaluru/gocve/pkg/utils/logger"
@@ -18,7 +18,7 @@ import (
 
 type Remediator struct {
 	scanner interface {
-		ScanModule(context.Context, string) (map[string]*models.PackageVulnerability, error)
+		ScanModule(context.Context, string) ([]*models.ModuleVulnerabilities, error)
 	}
 	runGo    func(context.Context, *logger.Logger, string, ...string) ([]byte, error)
 	advisory *advisory.Advisory
@@ -33,7 +33,7 @@ func NewRemediator(config models.Config) *Remediator {
 	return &Remediator{
 		scanner:  scan.NewScanner(config),
 		runGo:    runGoCommand,
-		advisory: advisory.NewAdvisory("osv", cache, logger),
+		advisory: advisory.New("osv", cache, logger, config),
 		cache:    cache,
 		logger:   logger,
 		config:   config,
@@ -41,6 +41,7 @@ func NewRemediator(config models.Config) *Remediator {
 }
 
 func (r *Remediator) Remediate(ctx context.Context) (result models.RemediationResult, err error) {
+	// Result for Json output
 	result = models.NewRemediationResult()
 	defer func() {
 		if len(result.Changes) > 0 {
@@ -48,21 +49,29 @@ func (r *Remediator) Remediate(ctx context.Context) (result models.RemediationRe
 		}
 		result.Completed = err == nil
 	}()
+	selection, err := newRemediationSelection(r.config)
+	if err != nil {
+		result.AddError("selection", "", "", err)
+		return result, err
+	}
 	// Detect module layout and gather packages
-	moduleClient := gomod.NewClient(r.logger)
-	modulesList, err := moduleClient.DiscoverModules(ctx, r.config.Path, r.config.SkipDirs)
+	moduleClient := gomanifest.New(r.logger)
+	modulesList, err := moduleClient.GetManifests(ctx, r.config.Path, r.config.SkipDirs)
 	if err != nil {
 		r.logger.Error("Failed to discover module layout:", err)
 		result.AddError("discover", "", "", err)
 		return result, err
 	}
-	err = r.remediateVulns(ctx, modulesList, &result)
+	err = r.remediateVulns(ctx, modulesList, selection, &result)
+	if err == nil {
+		selection.logUnmatched(r.logger)
+	}
 	return result, err
 }
 
-func (r *Remediator) remediateVulns(ctx context.Context, modulesList *models.ModulesList, result *models.RemediationResult) error {
-	for _, mod := range *modulesList {
-		updated, err := r.remediateVulnsInModule(ctx, mod.Path, result)
+func (r *Remediator) remediateVulns(ctx context.Context, modulesList []models.ManifestInfo, selection *remediationSelection, result *models.RemediationResult) error {
+	for _, mod := range modulesList {
+		updated, err := r.remediateVulnsInModule(ctx, mod.Path, selection, result)
 		if err != nil {
 			return err
 		}
@@ -77,7 +86,7 @@ func (r *Remediator) remediateVulns(ctx context.Context, modulesList *models.Mod
 	return nil
 }
 
-func (r *Remediator) remediateVulnsInModule(ctx context.Context, modulePath string, result *models.RemediationResult) (bool, error) {
+func (r *Remediator) remediateVulnsInModule(ctx context.Context, modulePath string, selection *remediationSelection, result *models.RemediationResult) (bool, error) {
 	updated := false
 	pkgVulns, err := r.scanner.ScanModule(ctx, modulePath)
 	if err != nil {
@@ -87,20 +96,28 @@ func (r *Remediator) remediateVulnsInModule(ctx context.Context, modulePath stri
 	r.logger.Info("Remediating vulnerabilities in module:", modulePath)
 	module := models.NewModuleScanResult(modulePath, pkgVulns)
 
-	for _, vuln := range module.Findings {
-		if reason, skip := r.skipVulnerability(vuln); skip {
-			result.AddSkipped(modulePath, vuln, reason)
-			continue
-		}
-		r.logger.Info("Remediating CVE:", vuln.VulnerabilityID)
-		if err := r.upgradePackage(ctx, modulePath, vuln.Package, vuln.FixedVersion); err != nil {
-			result.AddError("upgrade", modulePath, vuln.Package, err)
+	upgrades, err := r.planUpgrades(modulePath, module.Findings, selection, result)
+	if err != nil {
+		result.AddError("selection", modulePath, "", err)
+		return false, err
+	}
+	for _, upgrade := range upgrades {
+		r.logger.Info("Upgrading dependency:", upgrade.path, "to", upgrade.version)
+		if err := r.upgradePackage(ctx, modulePath, upgrade.path, upgrade.version); err != nil {
+			result.AddError("upgrade", modulePath, upgrade.path, err)
 			return updated, err
 		}
-		result.RecordChange(modulePath, vuln)
+		for _, finding := range upgrade.findings {
+			finding.FixedVersion = upgrade.version
+			result.RecordChange(modulePath, finding)
+		}
 		updated = true
 	}
 
+	if !updated && selection.active() {
+		r.logger.Info("No eligible vulnerabilities selected for remediation in module:", modulePath)
+		return false, nil
+	}
 	if err := r.tidyModule(ctx, modulePath); err != nil {
 		result.AddError("tidy", modulePath, "", err)
 		return updated, err
@@ -127,7 +144,7 @@ func (r *Remediator) skipVulnerability(finding models.Finding) (string, bool) {
 
 func (r *Remediator) updateResolvedVersionInResult(_ context.Context, result *models.RemediationResult) error {
 	packagesList := make(map[string]map[string]string)
-	client := gomod.NewClient(r.logger)
+	client := gomanifest.New(r.logger)
 	var errs []error
 	for i := range result.Changes {
 		change := &result.Changes[i]
@@ -137,7 +154,7 @@ func (r *Remediator) updateResolvedVersionInResult(_ context.Context, result *mo
 		versions, cached := packagesList[change.Module]
 		if !cached {
 			packagesList[change.Module] = nil
-			pkgs, err := client.GetPackages(change.Module)
+			pkgs, err := client.GetModulesFromManifest(change.Module)
 			if err != nil {
 				err = fmt.Errorf("resolve dependency versions in %q: %w", change.Module, err)
 				result.AddError("resolve_versions", change.Module, "", err)
@@ -146,7 +163,7 @@ func (r *Remediator) updateResolvedVersionInResult(_ context.Context, result *mo
 			}
 			versions = make(map[string]string, len(pkgs))
 			for _, pkg := range pkgs {
-				versions[pkg.Path] = pkg.Version
+				versions[pkg.Name] = pkg.Version
 			}
 			packagesList[change.Module] = versions
 		}
@@ -169,8 +186,8 @@ func (r *Remediator) updateResolvedVersionInResult(_ context.Context, result *mo
 	return errors.Join(errs...)
 }
 
-func (r *Remediator) upgradePackage(ctx context.Context, moudulePath, packageName, version string) error {
-	targetPackageURL := fmt.Sprintf("%s@%s", packageName, version)
+func (r *Remediator) upgradePackage(ctx context.Context, moudulePath, ModuleName, version string) error {
+	targetPackageURL := fmt.Sprintf("%s@%s", ModuleName, version)
 	// https://github.com/golang/go/issues/58116 - ensure the module is downloaded before running 'go get' to avoid issues with version resolution
 	_, err := r.runGo(ctx, r.logger, moudulePath, "mod", "download", targetPackageURL)
 	if err != nil {

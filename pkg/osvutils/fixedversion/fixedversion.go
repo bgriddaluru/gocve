@@ -11,7 +11,7 @@ import (
 
 // findFixedVersion selects the earliest fix for an interval containing the installed
 // version. Introduced boundaries are inclusive; fixed boundaries are exclusive.
-func Find(affectedPackages []models.AffectedPackage, packageName, installedVersion string) (string, error) {
+func Find(affectedPackages []models.AffectedPackage, ModuleName, installedVersion string) (string, error) {
 	installed := "v" + strings.TrimPrefix(installedVersion, "v")
 	if !semver.IsValid(installed) {
 		return "", fmt.Errorf("invalid installed version %q", installedVersion)
@@ -19,7 +19,7 @@ func Find(affectedPackages []models.AffectedPackage, packageName, installedVersi
 
 	fixedVersion := ""
 	for _, affected := range affectedPackages {
-		if affected.Package == nil || affected.Package.Ecosystem != "Go" || affected.Package.Name != packageName {
+		if affected.Package == nil || affected.Package.Ecosystem != "Go" || affected.Package.Name != ModuleName {
 			continue
 		}
 		for _, affectedRange := range affected.Ranges {

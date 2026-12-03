@@ -98,8 +98,36 @@ gocve remediate --path "C:\src\myrepo"
 ```
 
 Remediation scans first, then attempts upgrades for findings with a reported
-fixed version and a severity other than `UNKNOWN`. Findings without a known
-fixed version or with `UNKNOWN` severity are skipped.
+fixed version. Findings without a known fixed version are skipped; use
+`--ignore-unknown-severity` to also exclude findings with unknown severity.
+
+Select vulnerabilities or dependencies to remediate:
+
+```powershell
+gocve remediate --vulns CVE-2026-1234,GO-2026-0001
+gocve remediate --skip-vulns CVE-2026-1234
+gocve remediate --modules golang.org/x/net,golang.org/x/crypto
+gocve remediate --vulns CVE-2026-1234 --modules golang.org/x/net
+```
+
+These selectors accept comma-separated or repeated flags. Vulnerability IDs
+match primary IDs and aliases case-insensitively. Module paths match dependency
+modules exactly, not local repository directories; use `--path` for the latter.
+When both `--vulns` and `--modules` are supplied, a finding must match both.
+Selecting and skipping the same vulnerability, including through aliases, is
+an error. Empty selectors are errors.
+
+Each dependency is upgraded once per local module, using the highest reported
+fixed version among selected eligible findings. Go's module resolution may
+choose a higher version; check the resolved version in the JSON report.
+Meeting a reported fixed-version threshold is not a substitute for rescanning.
+
+Selection remains vulnerability-driven: `--modules path` does not force
+an upgrade if there are no matching eligible findings. Unmatched requested
+vulnerabilities and dependency modules are reported in progress messages.
+With selectors supplied, local modules without eligible selected findings are
+not tidied. Skipped vulnerabilities may still be fixed incidentally, and other
+dependencies may change through Go's module resolution.
 
 Afterward, review the dependency changes, run your project's tests, and scan
 again to check for remaining findings:
@@ -111,6 +139,27 @@ gocve scan
 
 Run these checks from the target module directory; for multi-module repositories,
 run the appropriate tests for each affected module.
+
+### Module command configuration
+
+The CLI accepts these distinct module selections:
+
+```powershell
+gocve scan --modules golang.org/x/net,golang.org/x/crypto
+gocve remediate --modules golang.org/x/net
+gocve upgrade --modules golang.org/x/net@v0.38.0
+```
+
+`scan` and `remediate` accept dependency module paths without versions.
+`upgrade` requires at least one `path@version` target using a canonical Go
+version, such as `v1.2.3`, not `latest`. All three accept comma-separated or
+repeated `--modules` flags.
+
+Backend integration is pending: `upgrade` currently calls the existing
+remediation entry point with `Config.UpgradeOnly = true` and targets in
+`Config.Modules`. Bypassing vulnerability scans for direct upgrades, and
+filtering dependencies before provider queries for module-scoped scans,
+still require backend handling. Do not rely on those behaviors yet.
 
 ### Flags
 
@@ -126,10 +175,23 @@ Both `scan` and `remediate` accept these flags:
 | `--ignore-unknown-severity` | `false` | Exclude findings with missing or unknown severity. |
 | `-h`, `--help` | | Show command help. |
 
+`scan` and `remediate` also accept `--modules` to select dependency module
+paths. `upgrade` shares `--path`, `--skip-dirs`, `--debug`, and `--json-output`,
+and requires `--modules` with `path@version` targets. Vulnerability-specific
+flags are not available on `upgrade`.
+
+Only `remediate` accepts these additional flags:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--vulns` | None | Remediate only these vulnerability IDs or aliases, comma-separated or repeated. |
+| `--skip-vulns` | None | Skip these vulnerability IDs or aliases, comma-separated or repeated. |
+
 ```powershell
 gocve --help
 gocve scan --help
 gocve remediate --help
+gocve upgrade --help
 ```
 
 ### JSON reports for scripts
@@ -205,9 +267,9 @@ Remediation reports contain `changes` and `skipped`:
 }
 ```
 
-Each change groups successful `go get` requests by module and package.
-`previous_version` is the scanned version, `requested_version` is the last
-successfully requested upgrade target, and `resolved_version` is the dependency
+Each change records a successful `go get` request by module and package.
+`previous_version` is the scanned version, `requested_version` is the
+requested upgrade target, and `resolved_version` is the dependency
 version read by the existing Go module parser from `go.mod` after processing,
 including tidy and workspace sync. If a dependency is absent from that module's
 requirements, `removed` is `true`
@@ -216,12 +278,14 @@ resolution fails, in which case the report includes an error. Other dependencies
 changed indirectly by Go are not enumerated.
 
 Skipped findings include `module`, `package`, `vulnerability_id`, and a reason:
-`no_fixed_version` or `unknown_severity`. Findings excluded by ignore flags are
-not included in this list.
+`no_fixed_version`, `unknown_severity`, `excluded_vulnerability` (matched
+`--skip-vulns`), `vulnerability_not_selected` (did not match `--vulns`), or
+`module_not_selected` (did not match `--modules`). Findings excluded by ignore
+flags are not included in this list.
 
 On execution failure, the report preserves earlier results with
 `"completed": false`, and the command exits nonzero. Errors identify the failing
-stage, such as `scan`, `upgrade`, `tidy`, `workspace_sync`, or `resolve_versions`.
+stage, such as `selection`, `scan`, `upgrade`, `tidy`, `workspace_sync`, or `resolve_versions`.
 `"completed": true` means execution completed, not that the repository is free
 of vulnerabilities. Upgrades are not automatically verified with another scan.
 A successful scan still exits zero even when it finds vulnerabilities.

@@ -7,7 +7,7 @@ import (
 	"github.com/jedib0t/go-pretty/v6/text"
 )
 
-func PrintPackageVulnerabilities(pkgVulns map[string]*models.PackageVulnerability) {
+func PrintPackageVulnerabilities(modVulns []*models.ModuleVulnerabilities) {
 	t := table.NewWriter()
 	t.SetColumnConfigs([]table.ColumnConfig{
 		{Number: 1, AutoMerge: true},
@@ -25,10 +25,10 @@ func PrintPackageVulnerabilities(pkgVulns map[string]*models.PackageVulnerabilit
 	style.Options.SeparateRows = true
 	t.SetStyle(style)
 
-	t.AppendHeader(table.Row{"CVE", "Severity", "Package", "Installed", "Fixed"})
-	for _, p := range pkgVulns {
-		for vulnID, vulnSummary := range p.VulnSummary {
-			t.AppendRow(table.Row{vulnID, vulnSummary.Severity, p.PackageName, p.InstalledVersion, vulnSummary.FixedVersion})
+	t.AppendHeader(table.Row{"CVE", "Severity", "Module", "Installed", "Fixed"})
+	for _, mv := range modVulns {
+		for _, vulnDetail := range mv.Vulnerabilities {
+			t.AppendRow(table.Row{vulnDetail.ID, vulnDetail.Assessment.Severity, mv.Name, mv.Version, vulnDetail.Assessment.FixedVersion})
 		}
 
 	}

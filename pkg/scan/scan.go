@@ -4,19 +4,18 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/bgriddaluru/gocve/pkg/advisory"
 	"github.com/bgriddaluru/gocve/pkg/cache"
 	"github.com/bgriddaluru/gocve/pkg/formatter/table"
-	"github.com/bgriddaluru/gocve/pkg/gomod"
+	"github.com/bgriddaluru/gocve/pkg/gomanifest"
 	"github.com/bgriddaluru/gocve/pkg/models"
 	"github.com/bgriddaluru/gocve/pkg/utils/logger"
 )
 
 type Scanner struct {
 	advisory interface {
-		QueryVulnerabilities(context.Context, []models.Package) (map[string]*models.PackageVulnerability, error)
+		QueryVulnerabilities(context.Context, []models.Module) ([]*models.ModuleVulnerabilities, error)
 	}
 	cache  *cache.Cache
 	logger *logger.Logger
@@ -27,7 +26,7 @@ func NewScanner(config models.Config) *Scanner {
 	cache := cache.NewCache()
 	logger := logger.NewLogger(config.Debug)
 	return &Scanner{
-		advisory: advisory.NewAdvisory("osv", cache, logger),
+		advisory: advisory.New("osv", cache, logger, config),
 		cache:    cache,
 		logger:   logger,
 		config:   config,
@@ -38,42 +37,29 @@ func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error
 	result = models.NewScanResult()
 	defer func() {
 		result.Completed = err == nil
-		sort.Slice(result.Modules, func(i, j int) bool { return result.Modules[i].Path < result.Modules[j].Path })
+		sort.Slice(result.ModuleResults, func(i, j int) bool { return result.ModuleResults[i].Path < result.ModuleResults[j].Path })
 	}()
 	if err := ctx.Err(); err != nil {
 		result.AddError("scan", "", "", err)
 		return result, err
 	}
-	// Detect module layout and gather packages
-	moduleClient := gomod.NewClient(s.logger)
-	modulesList, err := moduleClient.DiscoverModules(ctx, s.config.Path, s.config.SkipDirs)
+
+	moduleClient := gomanifest.New(s.logger)
+	manifestList, err := moduleClient.GetManifests(ctx, s.config.Path, s.config.SkipDirs)
 	if err != nil {
-		s.logger.Error("Failed to discover module layout:", err)
+		s.logger.Error("Failed to discover module manifest:", err)
 		result.AddError("discover", "", "", err)
 		return result, err
 	}
 
-	scanModule := func(path string) error {
-		if err := ctx.Err(); err != nil {
-			result.AddError("scan", path, "", err)
-			return err
-		}
-		vulns, err := s.ScanModule(ctx, path)
+	for _, manifest := range manifestList {
+		s.logger.Debug("Module Path:", manifest.Path)
+		vulns, err := s.ScanModule(ctx, manifest.Path)
 		if err != nil {
-			result.AddError("scan", path, "", err)
-			return err
-		}
-		result.Modules = append(result.Modules, models.NewModuleScanResult(path, vulns))
-		return nil
-	}
-
-	// Workspace modules
-	for _, mod := range *modulesList {
-		s.logger.Debug("Module Path:", mod.Path)
-		s.logger.Debug(" Workspace Path:", mod.WorkspacePath)
-		if err := scanModule(mod.Path); err != nil {
+			result.AddError("scan", manifest.Path, "", err)
 			return result, err
 		}
+		result.ModuleResults = append(result.ModuleResults, models.NewModuleScanResult(manifest.Path, vulns))
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -83,42 +69,25 @@ func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error
 	return result, nil
 }
 
-func (s *Scanner) ScanModule(ctx context.Context, modulePath string) (map[string]*models.PackageVulnerability, error) {
-	s.logger.Info("Scanning Module for vulnerabilities:", modulePath)
-	moduleClient := gomod.NewClient(s.logger)
-	packages, err := moduleClient.GetPackages(modulePath)
+func (s *Scanner) ScanModule(ctx context.Context, manifestPath string) ([]*models.ModuleVulnerabilities, error) {
+	s.logger.Info("Scanning Module for vulnerabilities:", manifestPath)
+	moduleClient := gomanifest.New(s.logger)
+	depModules, err := moduleClient.GetModulesFromManifest(manifestPath)
 	if err != nil {
-		s.logger.Error("Failed to get packages for module:", modulePath, err)
+		s.logger.Error("Failed to get dependent modules for manifest:", manifestPath, err)
 		return nil, err
 	}
 	// Query vulnerabilities for the packages
-	vulns, err := s.advisory.QueryVulnerabilities(ctx, packages)
+	vulns, err := s.advisory.QueryVulnerabilities(ctx, depModules)
 	if err != nil {
-		return nil, fmt.Errorf("query vulnerabilities for module %s: %w", modulePath, err)
+		return nil, fmt.Errorf("query vulnerabilities for module %s: %w", manifestPath, err)
 	}
-	s.filterVulnerabilities(vulns)
+	// s.filterVulnerabilities(vulns)
 	if len(vulns) != 0 {
 		table.PrintPackageVulnerabilities(vulns)
 	} else {
-		s.logger.Info("\t No vulnerabilities found in module:", modulePath)
+		s.logger.Info("\t No vulnerabilities found in module:", manifestPath)
 	}
 	s.logger.Debug("-----------------------------")
 	return vulns, nil
-}
-
-func (s *Scanner) filterVulnerabilities(vulns map[string]*models.PackageVulnerability) {
-	if !s.config.IgnoreUnfixed && !s.config.IgnoreUnknownSeverity {
-		return
-	}
-	for packageID, pkg := range vulns {
-		for vulnID, summary := range pkg.VulnSummary {
-			if (s.config.IgnoreUnfixed && summary.FixedVersion == "") ||
-				(s.config.IgnoreUnknownSeverity && (summary.Severity == "" || strings.EqualFold(summary.Severity, "UNKNOWN"))) {
-				delete(pkg.VulnSummary, vulnID)
-			}
-		}
-		if len(pkg.VulnSummary) == 0 {
-			delete(vulns, packageID)
-		}
-	}
 }

@@ -11,4 +11,11 @@ type Config struct {
 	IgnoreUnfixed bool
 	// Exclude scan findings with unknown severity.
 	IgnoreUnknownSeverity bool
+	// Remediation vulnerability selectors.
+	Vulns     []string
+	SkipVulns []string
+	// Dependency module paths, or path@version targets when UpgradeOnly is true.
+	Modules []string
+	// Apply explicit module upgrades without vulnerability scanning.
+	UpgradeOnly bool
 }

@@ -537,6 +537,7 @@ The current [advisory layer](../pkg/advisory/advisory.go):
 4. Chooses a display ID by priority: CVE, then GO, then GHSA, then other IDs.
    Lexicographic ordering makes selection deterministic within a priority.
 5. Retains the collected IDs in the finding's alias list.
+   Groups are returned in first-seen input order.
 
 The graph is based on collected records; the client does not recursively fetch
 every alias of every alias. Findings in different dependency versions or

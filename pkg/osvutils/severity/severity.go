@@ -24,26 +24,15 @@ func GetSeverity(assessment models.Severity) (string, error) {
 func CalculateSeverity(assessments []models.Severity) (string, error) {
 	highestScore := -1.0
 	cvssRating := "UNKNOWN"
-	ubuntuRating := ""
-	priorities := map[string]int{"negligible": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 	for _, assessment := range assessments {
 		score, rating, err := CalculateScore(assessment)
 		if err != nil {
 			return "", err
 		}
-		if assessment.Type == "Ubuntu" {
-			if priorities[rating] > priorities[ubuntuRating] {
-				ubuntuRating = rating
-			}
-			continue
-		}
 		if score > highestScore {
 			highestScore = score
 			cvssRating = rating
 		}
-	}
-	if highestScore < 0 && ubuntuRating != "" {
-		return ubuntuRating, nil
 	}
 	return cvssRating, nil
 }
@@ -55,14 +44,6 @@ func CalculateSeverity(assessments []models.Severity) (string, error) {
 // CVSS v2 uses the v3 rating scale. Ubuntu returns its lowercase priority and a score of -1.
 // Missing, unsupported, or invalid assessments return an error.
 func CalculateScore(assessment models.Severity) (float64, string, error) {
-	if assessment.Type == "Ubuntu" {
-		switch assessment.Score {
-		case "negligible", "low", "medium", "high", "critical":
-			return -1, assessment.Score, nil
-		default:
-			return 0, "", fmt.Errorf("invalid Ubuntu priority %q", assessment.Score)
-		}
-	}
 	score, err := cvssScore(assessment)
 	if err != nil {
 		return 0, "", fmt.Errorf("calculate %s score: %w", assessment.Type, err)
@@ -118,4 +99,26 @@ func severityFromScore(scoreType string, score float64) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported CVSS type %q", scoreType)
 	}
+}
+
+func GetHighestSeverity(severities ...string) string {
+	priorities := map[string]int{
+		"CRITICAL": 4,
+		"HIGH":     3,
+		"MEDIUM":   2,
+		"LOW":      1,
+		"NONE":     0,
+		"UNKNOWN":  0,
+	}
+
+	highest := "UNKNOWN"
+	for _, s := range severities {
+		if s == "" {
+			continue
+		}
+		if priorities[s] > priorities[highest] {
+			highest = s
+		}
+	}
+	return highest
 }
