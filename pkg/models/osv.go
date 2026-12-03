@@ -1,9 +1,5 @@
 package models
 
-import (
-	"encoding/json"
-)
-
 // Reference:https://ossf.github.io/osv-schema/
 
 // OSV represents an Open Source Vulnerability record returned by GET /v1/vulns/{id}.
@@ -23,11 +19,10 @@ type Severity struct {
 }
 
 type AffectedPackage struct {
-	Package           *VulnerabilityPackage      `json:"package,omitempty"`
-	Severity          []Severity                 `json:"severity,omitempty"`
-	Ranges            []AffectedRange            `json:"ranges,omitempty"`
-	Versions          []string                   `json:"versions,omitempty"`
-	EcosystemSpecific map[string]json.RawMessage `json:"ecosystem_specific,omitempty"`
+	Package  *VulnerabilityPackage `json:"package,omitempty"`
+	Severity []Severity            `json:"severity,omitempty"`
+	Ranges   []AffectedRange       `json:"ranges,omitempty"`
+	Versions []string              `json:"versions,omitempty"`
 }
 
 // VulnerabilityPackage is the OSV package identity, separate from a dependency's version.
@@ -38,10 +33,9 @@ type VulnerabilityPackage struct {
 }
 
 type AffectedRange struct {
-	Type             string                     `json:"type"`
-	Repo             string                     `json:"repo,omitempty"`
-	Events           []RangeEvent               `json:"events"`
-	DatabaseSpecific map[string]json.RawMessage `json:"database_specific,omitempty"`
+	Type   string       `json:"type"`
+	Repo   string       `json:"repo,omitempty"`
+	Events []RangeEvent `json:"events"`
 }
 
 // RangeEvent contains one boundary: introduced, fixed, last_affected, or limit.

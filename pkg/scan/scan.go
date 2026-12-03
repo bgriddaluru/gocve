@@ -14,12 +14,10 @@ import (
 )
 
 type Scanner struct {
-	advisory interface {
-		QueryVulnerabilities(context.Context, []models.Module) ([]*models.ModuleVulnerabilities, error)
-	}
-	cache  *cache.Cache
-	logger *logger.Logger
-	config models.Config
+	advisory *advisory.Advisory
+	cache    *cache.Cache
+	logger   *logger.Logger
+	config   models.Config
 }
 
 func NewScanner(config models.Config) *Scanner {
@@ -78,7 +76,7 @@ func (s *Scanner) ScanModule(ctx context.Context, manifestPath string) ([]*model
 		return nil, err
 	}
 	// Query vulnerabilities for the packages
-	vulns, err := s.advisory.QueryVulnerabilities(ctx, depModules)
+	vulns, err := s.advisory.DiscoverVulnerabilities(ctx, depModules)
 	if err != nil {
 		return nil, fmt.Errorf("query vulnerabilities for module %s: %w", manifestPath, err)
 	}

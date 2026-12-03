@@ -12,6 +12,18 @@ import (
 	"github.com/bgriddaluru/gocve/pkg/models"
 )
 
+const (
+	queryBatchURL = "https://api.osv.dev/v1/querybatch"
+	maxBatchSize  = 1000
+)
+
+const (
+	aliasPrefixGO   = "GO-"
+	aliasPrefixCVE  = "CVE-"
+	aliasPrefixOSV  = "OSV-"
+	aliasPrefixGHSA = "GHSA-"
+)
+
 type batchQuery struct {
 	Module struct {
 		Name      string `json:"name"`
@@ -48,7 +60,7 @@ type batchResult struct {
 	NextPageToken string `json:"next_page_token"`
 }
 
-func (c *Client) QueryModuleVulnerabilities(ctx context.Context,
+func (c *Client) DiscoverVulnerabilities(ctx context.Context,
 	modules []models.Module) ([]*models.ModuleVulnerabilities, error) {
 
 	if err := ctx.Err(); err != nil {
@@ -176,35 +188,4 @@ func getBatchQueryFromModules(packages []models.Module) []batchQuery {
 		queries[i].Version = pkg.Version
 	}
 	return queries
-}
-
-func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OSV, error) {
-
-	if vuln, ok := c.Cache.Get(vulnId); ok {
-		return vuln, nil
-	}
-	url := queryVulnerabilityURL + vulnId
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return models.OSV{}, err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return models.OSV{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusNotFound {
-			return models.OSV{}, nil
-		}
-		return models.OSV{}, fmt.Errorf("failed to get vulnerability details for %s: %s", vulnId, resp.Status)
-	}
-	var vulnDetail models.OSV
-	if err := json.NewDecoder(resp.Body).Decode(&vulnDetail); err != nil {
-		return models.OSV{}, err
-	}
-
-	c.Cache.Set(vulnId, vulnDetail)
-
-	return vulnDetail, nil
 }

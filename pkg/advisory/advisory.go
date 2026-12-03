@@ -6,7 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bgriddaluru/gocve/pkg/advisory/provider/osvdev"
+	"github.com/bgriddaluru/gocve/pkg/advisory/vulndetail"
+	"github.com/bgriddaluru/gocve/pkg/advisory/vulndiscovery"
 	"github.com/bgriddaluru/gocve/pkg/cache"
 	"github.com/bgriddaluru/gocve/pkg/models"
 	"github.com/bgriddaluru/gocve/pkg/osvutils/fixedversion"
@@ -14,37 +15,28 @@ import (
 	"github.com/bgriddaluru/gocve/pkg/utils/logger"
 )
 
-type Provider interface {
-	QueryModuleVulnerabilities(context.Context, []models.Module) ([]*models.ModuleVulnerabilities, error)
-	GetVulnerability(context.Context, string) (models.OSV, error)
-}
-
 type Advisory struct {
-	config   models.Config
-	provider Provider
-	cache    *cache.Cache
-	logger   *logger.Logger
+	config              models.Config
+	vulnDiscoveryClient *vulndiscovery.VulnerabilityDiscovery
+	vulnDetailClient    *vulndetail.VulnerabilityDetail
+	cache               *cache.Cache
+	logger              *logger.Logger
 }
 
-func New(providerName string, cache *cache.Cache, logger *logger.Logger, config models.Config) *Advisory {
-	var provider Provider
-	switch providerName {
-	case "osv":
-		fallthrough
-	default:
-		provider = osvdev.NewClient(logger, cache)
-	}
+func New(_ string, cache *cache.Cache, logger *logger.Logger, config models.Config) *Advisory {
+
 	return &Advisory{
-		config:   config,
-		provider: provider,
-		cache:    cache,
-		logger:   logger,
+		config:              config,
+		vulnDiscoveryClient: vulndiscovery.New(config, logger),
+		vulnDetailClient:    vulndetail.New(config, cache, logger),
+		cache:               cache,
+		logger:              logger,
 	}
 }
 
-func (a *Advisory) QueryVulnerabilities(ctx context.Context, modules []models.Module) ([]*models.ModuleVulnerabilities, error) {
+func (a *Advisory) DiscoverVulnerabilities(ctx context.Context, modules []models.Module) ([]*models.ModuleVulnerabilities, error) {
 	// Base query for vulnerabilities
-	modVulns, err := a.provider.QueryModuleVulnerabilities(ctx, modules)
+	modVulns, err := a.vulnDiscoveryClient.DiscoverVulnerabilities(ctx, modules)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +82,7 @@ func (a *Advisory) EnrichWithVulnerabilityAliases(ctx context.Context, modVulns 
 	// Add aliases for each vulnerability
 	for _, mod := range modVulns {
 		for _, vulnDetail := range mod.Vulnerabilities {
-			record, err := a.provider.GetVulnerability(ctx, vulnDetail.ID)
+			record, err := a.vulnDetailClient.GetVulnerability(ctx, vulnDetail.ID)
 			if err != nil {
 				return fmt.Errorf("get vulnerability from cache: %w", err)
 			}
@@ -170,13 +162,13 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 			}
 			// Prefer CVE ID over other IDs for the vulnerability
 			vuln.ID = cveVulnID
-			cveVulnDetail, err := a.provider.GetVulnerability(ctx, cveVulnID)
+			cveVulnDetail, err := a.vulnDetailClient.GetVulnerability(ctx, cveVulnID)
 			if err != nil {
 				return fmt.Errorf("get vulnerability from cache: %w", err)
 			}
 			var fixedVersion string
 			if goVulnID != "" {
-				goVulnDetail, err := a.provider.GetVulnerability(ctx, goVulnID)
+				goVulnDetail, err := a.vulnDetailClient.GetVulnerability(ctx, goVulnID)
 				if err != nil {
 					return fmt.Errorf("get vulnerability from cache: %w", err)
 				}
@@ -186,7 +178,7 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 					return fmt.Errorf("find fixed version for %s@%s: %w", mod.Name, mod.Version, err)
 				}
 			} else if ghsaVulnID != "" {
-				ghsaVulnDetail, err := a.provider.GetVulnerability(ctx, ghsaVulnID)
+				ghsaVulnDetail, err := a.vulnDetailClient.GetVulnerability(ctx, ghsaVulnID)
 				if err != nil {
 					return fmt.Errorf("get vulnerability from cache: %w", err)
 				}
