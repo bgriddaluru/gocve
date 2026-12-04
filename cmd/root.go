@@ -57,20 +57,20 @@ func init() {
 		RunE:  runUpgradeModules,
 	}
 	scanCmd.Flags().StringSlice("modules", nil, "Scan only these dependency module paths (comma-separated or repeated)")
-	remediateCmd.Flags().StringSlice("vulns", nil, "Remediate only these vulnerability IDs or aliases (comma-separated or repeated)")
-	remediateCmd.Flags().StringSlice("skip-vulns", nil, "Skip these vulnerability IDs or aliases (comma-separated or repeated)")
-	remediateCmd.Flags().StringSlice("modules", nil, "Remediate only these dependency module paths (comma-separated or repeated)")
+	// remediateCmd.Flags().StringSlice("vulns", nil, "Remediate only these vulnerability IDs or aliases (comma-separated or repeated)")
+	// remediateCmd.Flags().StringSlice("skip-vulns", nil, "Skip these vulnerability IDs or aliases (comma-separated or repeated)")
+	// remediateCmd.Flags().StringSlice("modules", nil, "Remediate only these dependency module paths (comma-separated or repeated)")
 	upgradeModulesCmd.Flags().StringSlice("modules", nil, "Dependency modules to upgrade as path@version (required; comma-separated or repeated)")
 	for _, subcommand := range []*cobra.Command{scanCmd, remediateCmd, upgradeModulesCmd} {
 		subcommand.Flags().String("path", ".", "Path to the Go repository")
 		subcommand.Flags().StringSlice("skip-dirs", nil, "Directory names to skip (comma-separated or repeated)")
 		subcommand.Flags().Bool("debug", false, "Enable debug logging")
-		subcommand.Flags().String("json-output", "", "Also write a JSON report to this file (overwrites existing report)")
 		rootCmd.AddCommand(subcommand)
 	}
 	for _, subcommand := range []*cobra.Command{scanCmd, remediateCmd} {
 		subcommand.Flags().Bool("ignore-unfixed", false, "Exclude vulnerabilities without a known fixed version")
 		subcommand.Flags().Bool("ignore-unknown-severity", false, "Exclude vulnerabilities with unknown severity")
+		subcommand.Flags().String("json-output", "", "Also write a JSON report to this file (overwrites existing report)")
 	}
 }
 
