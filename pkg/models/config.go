@@ -16,6 +16,6 @@ type Config struct {
 	SkipVulns []string
 	// Dependency module paths, or path@version targets when UpgradeOnly is true.
 	Modules []string
-	// Apply explicit module upgrades without vulnerability scanning.
-	UpgradeOnly bool
+	// Set by upgrade-modules to request explicit upgrades without vulnerability scanning.
+	UpgradeModules []Module
 }

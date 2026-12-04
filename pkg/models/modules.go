@@ -8,9 +8,8 @@ type ManifestInfo struct {
 }
 
 type Module struct {
-	Name     string
-	Version  string
-	Indirect bool
+	Name    string
+	Version string
 }
 
 type VulnerabilityAssessment struct {
@@ -19,14 +18,15 @@ type VulnerabilityAssessment struct {
 }
 
 type Vulnerability struct {
-	ID         string
-	Aliases    []string
-	Assessment VulnerabilityAssessment
+	ID      string
+	Aliases []string
+	VulnerabilityAssessment
 }
 
 type ModuleVulnerabilities struct {
 	Module
 	Vulnerabilities []*Vulnerability
+	Assessment      VulnerabilityAssessment
 }
 
 type ModuleVulnerabilitiesMap map[string]*ModuleVulnerabilities

@@ -1,37 +1,16 @@
-package scan
+package workflow
 
 import (
 	"context"
 	"fmt"
 	"sort"
 
-	"github.com/bgriddaluru/gocve/pkg/advisory"
-	"github.com/bgriddaluru/gocve/pkg/cache"
 	"github.com/bgriddaluru/gocve/pkg/formatter/table"
 	"github.com/bgriddaluru/gocve/pkg/gomanifest"
 	"github.com/bgriddaluru/gocve/pkg/models"
-	"github.com/bgriddaluru/gocve/pkg/utils/logger"
 )
 
-type Scanner struct {
-	advisory *advisory.Advisory
-	cache    *cache.Cache
-	logger   *logger.Logger
-	config   models.Config
-}
-
-func NewScanner(config models.Config) *Scanner {
-	cache := cache.NewCache()
-	logger := logger.NewLogger(config.Debug)
-	return &Scanner{
-		advisory: advisory.New("osv", cache, logger, config),
-		cache:    cache,
-		logger:   logger,
-		config:   config,
-	}
-}
-
-func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error) {
+func (s *Workflow) Scan(ctx context.Context) (result models.ScanResult, err error) {
 	result = models.NewScanResult()
 	defer func() {
 		result.Completed = err == nil
@@ -67,7 +46,7 @@ func (s *Scanner) Scan(ctx context.Context) (result models.ScanResult, err error
 	return result, nil
 }
 
-func (s *Scanner) ScanModule(ctx context.Context, manifestPath string) ([]*models.ModuleVulnerabilities, error) {
+func (s *Workflow) ScanModule(ctx context.Context, manifestPath string) ([]*models.ModuleVulnerabilities, error) {
 	s.logger.Info("Scanning Module for vulnerabilities:", manifestPath)
 	moduleClient := gomanifest.New(s.logger)
 	depModules, err := moduleClient.GetModulesFromManifest(manifestPath)
@@ -76,7 +55,7 @@ func (s *Scanner) ScanModule(ctx context.Context, manifestPath string) ([]*model
 		return nil, err
 	}
 	// Query vulnerabilities for the packages
-	vulns, err := s.advisory.DiscoverVulnerabilities(ctx, depModules)
+	vulns, err := s.advisoryClient.DiscoverVulnerabilities(ctx, depModules)
 	if err != nil {
 		return nil, fmt.Errorf("query vulnerabilities for module %s: %w", manifestPath, err)
 	}

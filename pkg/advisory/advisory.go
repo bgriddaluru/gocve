@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bgriddaluru/gocve/pkg/advisory/osvutils/fixedversion"
+	"github.com/bgriddaluru/gocve/pkg/advisory/osvutils/severity"
 	"github.com/bgriddaluru/gocve/pkg/advisory/vulndetail"
 	"github.com/bgriddaluru/gocve/pkg/advisory/vulndiscovery"
 	"github.com/bgriddaluru/gocve/pkg/cache"
 	"github.com/bgriddaluru/gocve/pkg/models"
-	"github.com/bgriddaluru/gocve/pkg/osvutils/fixedversion"
-	"github.com/bgriddaluru/gocve/pkg/osvutils/severity"
 	"github.com/bgriddaluru/gocve/pkg/utils/logger"
 )
 
@@ -59,14 +59,14 @@ func (a *Advisory) DiscoverVulnerabilities(ctx context.Context, modules []models
 func (a *Advisory) FilterVulnerabilities(modVulns []*models.ModuleVulnerabilities) []*models.ModuleVulnerabilities {
 	var filtered []*models.ModuleVulnerabilities
 	for _, mod := range modVulns {
+		if a.config.IgnoreUnfixed && mod.Assessment.FixedVersion == "" {
+			continue
+		}
+		if a.config.IgnoreUnknownSeverity && mod.Assessment.Severity == "UNKNOWN" {
+			continue
+		}
 		var vulns []*models.Vulnerability
 		for _, vuln := range mod.Vulnerabilities {
-			if a.config.IgnoreUnfixed && vuln.Assessment.FixedVersion == "" {
-				continue
-			}
-			if a.config.IgnoreUnknownSeverity && vuln.Assessment.Severity == "UNKNOWN" {
-				continue
-			}
 			vulns = append(vulns, vuln)
 		}
 		if len(vulns) > 0 {
@@ -155,8 +155,7 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 			goVulnID, cveVulnID, ghsaVulnID := findVulnerabilityIDs(vuln.ID, vuln.Aliases)
 
 			if cveVulnID == "" {
-				vuln.Assessment.Severity = "UNKNOWN"
-				vuln.Assessment.FixedVersion = ""
+				vuln.Severity, mod.Assessment.Severity = "UNKNOWN", "UNKNOWN"
 				// Skip filling the fixed version if there is no associated CVE ID for GO and GHSA vulnerabilities
 				continue
 			}
@@ -198,11 +197,16 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 				fixedVersion = "v" + fixedVersion
 			}
 
-			if vuln.Assessment.FixedVersion == "" || fixedVersion > vuln.Assessment.FixedVersion {
-				vuln.Assessment.FixedVersion = fixedVersion
+			if vuln.FixedVersion == "" || fixedVersion > vuln.FixedVersion {
+				vuln.FixedVersion = fixedVersion
 			}
 
-			vuln.Assessment.Severity = severity.GetHighestSeverity(vuln.Assessment.Severity, severityStr)
+			if mod.Assessment.FixedVersion == "" || fixedVersion > mod.Assessment.FixedVersion {
+				mod.Assessment.FixedVersion = fixedVersion
+			}
+
+			mod.Assessment.Severity = severity.GetHighestSeverity(mod.Assessment.Severity, severityStr)
+			vuln.Severity = severity.GetHighestSeverity(vuln.Severity, severityStr)
 		}
 	}
 	return nil
@@ -227,7 +231,7 @@ func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID, ghsaID 
 func (a *Advisory) printPackageVulnerabilities(modVulns []*models.ModuleVulnerabilities) {
 	for _, mv := range modVulns {
 		for _, vulnSummary := range mv.Vulnerabilities {
-			a.logger.Debug("CVE:", vulnSummary.ID, "Severity:", vulnSummary.Assessment.Severity, "Module:", mv.Name, "Installed Version:", mv.Version, "Fixed Version:", vulnSummary.Assessment.FixedVersion, "Aliases:", vulnSummary.Aliases)
+			a.logger.Debug("CVE:", vulnSummary.ID, "Severity:", mv.Assessment.Severity, "Module:", mv.Name, "Installed Version:", mv.Version, "Fixed Version:", mv.Assessment.FixedVersion, "Aliases:", vulnSummary.Aliases)
 		}
 	}
 	a.logger.Debug("-----------------------------")

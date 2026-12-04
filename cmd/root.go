@@ -11,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/bgriddaluru/gocve/pkg/models"
-	"github.com/bgriddaluru/gocve/pkg/remediate"
-	"github.com/bgriddaluru/gocve/pkg/scan"
+	"github.com/bgriddaluru/gocve/pkg/workflow"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/module"
@@ -51,18 +50,18 @@ func init() {
 		Args:  cobra.NoArgs,
 		RunE:  runRemediation,
 	}
-	upgradeCmd := &cobra.Command{
-		Use:   "upgrade",
+	upgradeModulesCmd := &cobra.Command{
+		Use:   "upgrade-modules",
 		Short: "Upgrade specified Go dependencies to target versions",
 		Args:  cobra.NoArgs,
-		RunE:  runRemediation,
+		RunE:  runUpgradeModules,
 	}
 	scanCmd.Flags().StringSlice("modules", nil, "Scan only these dependency module paths (comma-separated or repeated)")
 	remediateCmd.Flags().StringSlice("vulns", nil, "Remediate only these vulnerability IDs or aliases (comma-separated or repeated)")
 	remediateCmd.Flags().StringSlice("skip-vulns", nil, "Skip these vulnerability IDs or aliases (comma-separated or repeated)")
 	remediateCmd.Flags().StringSlice("modules", nil, "Remediate only these dependency module paths (comma-separated or repeated)")
-	upgradeCmd.Flags().StringSlice("modules", nil, "Dependency modules to upgrade as path@version (required; comma-separated or repeated)")
-	for _, subcommand := range []*cobra.Command{scanCmd, remediateCmd, upgradeCmd} {
+	upgradeModulesCmd.Flags().StringSlice("modules", nil, "Dependency modules to upgrade as path@version (required; comma-separated or repeated)")
+	for _, subcommand := range []*cobra.Command{scanCmd, remediateCmd, upgradeModulesCmd} {
 		subcommand.Flags().String("path", ".", "Path to the Go repository")
 		subcommand.Flags().StringSlice("skip-dirs", nil, "Directory names to skip (comma-separated or repeated)")
 		subcommand.Flags().Bool("debug", false, "Enable debug logging")
@@ -81,9 +80,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	scanner := scan.NewScanner(config)
+	wf := workflow.NewWorkflow(config)
 	return runWithJSONReport(cmd, models.NewScanResult(), func() (models.ScanResult, error) {
-		return scanner.Scan(cmd.Context())
+		return wf.Scan(cmd.Context())
 	})
 }
 
@@ -93,14 +92,26 @@ func runRemediation(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	remediator := remediate.NewRemediator(config)
+	wf := workflow.NewWorkflow(config)
 	initial := models.NewRemediationResult()
 	initial.Command = cmd.Name()
 	return runWithJSONReport(cmd, initial, func() (models.RemediationResult, error) {
-		result, err := remediator.Remediate(cmd.Context())
+		result, err := wf.Remediate(cmd.Context())
 		result.Command = cmd.Name()
 		return result, err
 	})
+}
+
+func runUpgradeModules(cmd *cobra.Command, args []string) error {
+	config, err := buildConfig(cmd)
+	if err != nil {
+		return err
+	}
+
+	wf := workflow.NewWorkflow(config)
+	initial := models.NewRemediationResult()
+	initial.Command = cmd.Name()
+	return wf.UpgradeModules(cmd.Context())
 }
 
 func buildConfig(cmd *cobra.Command) (models.Config, error) {
@@ -117,10 +128,9 @@ func buildConfig(cmd *cobra.Command) (models.Config, error) {
 		return models.Config{}, err
 	}
 	config := models.Config{
-		Path:        path,
-		SkipDirs:    skipDirs,
-		Debug:       debug,
-		UpgradeOnly: cmd.Name() == "upgrade",
+		Path:     path,
+		SkipDirs: skipDirs,
+		Debug:    debug,
 	}
 	for _, option := range []struct {
 		name  string
@@ -138,13 +148,14 @@ func buildConfig(cmd *cobra.Command) (models.Config, error) {
 		}
 		*option.value = value
 	}
+	var moduleTargets []string
 	for _, selection := range []struct {
 		name   string
 		values *[]string
 	}{
 		{"vulns", &config.Vulns},
 		{"skip-vulns", &config.SkipVulns},
-		{"modules", &config.Modules},
+		{"modules", &moduleTargets},
 	} {
 		flag := cmd.Flags().Lookup(selection.name)
 		if flag == nil {
@@ -165,22 +176,24 @@ func buildConfig(cmd *cobra.Command) (models.Config, error) {
 		}
 		*selection.values = values
 	}
-	if config.UpgradeOnly && len(config.Modules) == 0 {
-		return models.Config{}, fmt.Errorf("upgrade requires --modules with at least one path@version target")
+	isUpgrade := cmd.Name() == "upgrade-modules"
+	if isUpgrade && len(moduleTargets) == 0 {
+		return models.Config{}, fmt.Errorf("upgrade-modules requires --modules with at least one path@version target")
 	}
-	for _, target := range config.Modules {
+	for _, target := range moduleTargets {
 		path, version, hasVersion := strings.Cut(target, "@")
-		if !config.UpgradeOnly {
+		if !isUpgrade {
 			if hasVersion {
-				return models.Config{}, fmt.Errorf("--modules accepts only module paths for %s; use 'gocve upgrade --modules path@version' for explicit versions", cmd.Name())
+				return models.Config{}, fmt.Errorf("--modules accepts only module paths for %s; use 'gocve upgrade-modules --modules path@version' for explicit versions", cmd.Name())
 			}
 			if err := module.CheckPath(path); err != nil {
 				return models.Config{}, fmt.Errorf("invalid --modules entry %q: %w", target, err)
 			}
+			config.Modules = append(config.Modules, path)
 			continue
 		}
 		if !hasVersion || path == "" || version == "" {
-			return models.Config{}, fmt.Errorf("upgrade requires each --modules entry to be path@version: %q", target)
+			return models.Config{}, fmt.Errorf("upgrade-modules requires each --modules entry to be path@version: %q", target)
 		}
 		if module.CanonicalVersion(version) != version {
 			return models.Config{}, fmt.Errorf("invalid --modules version in %q: use a canonical Go version such as v1.2.3", target)
@@ -188,6 +201,10 @@ func buildConfig(cmd *cobra.Command) (models.Config, error) {
 		if err := module.Check(path, version); err != nil {
 			return models.Config{}, fmt.Errorf("invalid --modules entry %q: %w", target, err)
 		}
+		config.UpgradeModules = append(config.UpgradeModules, models.Module{
+			Name:    path,
+			Version: version,
+		})
 	}
 	return config, nil
 }

@@ -58,8 +58,8 @@ func NewModuleScanResult(path string, vulns []*ModuleVulnerabilities) ModuleResu
 			sort.Strings(aliases)
 			result.Findings = append(result.Findings, Finding{
 				Package: pkg.Name, InstalledVersion: pkg.Version,
-				VulnerabilityID: vulnDetail.ID, Severity: vulnDetail.Assessment.Severity,
-				FixedVersion: vulnDetail.Assessment.FixedVersion, Aliases: aliases,
+				// VulnerabilityID: vulnDetail.ID, Severity: vulnDetail.Assessment.Severity,
+				// FixedVersion: vulnDetail.Assessment.FixedVersion, Aliases: aliases,
 			})
 		}
 	}

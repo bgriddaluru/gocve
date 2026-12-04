@@ -61,7 +61,7 @@ func (g *Client) GetManifests(ctx context.Context, root string, excludeDirs []st
 				moduleDirs = append(moduleDirs, dirName)
 			case "go.work":
 				// Extract modules from go.work file
-				wsModules, err := g.GetModulesFromGoWork(path)
+				wsModules, err := g.getModulesFromGoWork(path)
 				if err != nil {
 					g.logger.Error("Error: ", path, " failed to parse go.work")
 					return err
@@ -105,9 +105,8 @@ func (g *Client) GetModulesFromManifest(manifestPath string) ([]models.Module, e
 	packageMap := make(map[string]models.Module)
 	for _, req := range modData.Require {
 		packageMap[req.Mod.Path] = models.Module{
-			Name:     req.Mod.Path,
-			Version:  req.Mod.Version,
-			Indirect: req.Indirect,
+			Name:    req.Mod.Path,
+			Version: req.Mod.Version,
 		}
 	}
 
@@ -126,8 +125,8 @@ func (g *Client) GetModulesFromManifest(manifestPath string) ([]models.Module, e
 	return packages, nil
 }
 
-func (g *Client) GetModulesFromGoWork(goWorkPath string) ([]string, error) {
-	workData, err := g.ParseGoWork(goWorkPath)
+func (g *Client) getModulesFromGoWork(goWorkPath string) ([]string, error) {
+	workData, err := g.parseGoWork(goWorkPath)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +138,7 @@ func (g *Client) GetModulesFromGoWork(goWorkPath string) ([]string, error) {
 	return modules, nil
 }
 
-func (g *Client) ParseGoWork(goWorkPath string) (*modfile.WorkFile, error) {
+func (g *Client) parseGoWork(goWorkPath string) (*modfile.WorkFile, error) {
 	data, err := os.ReadFile(goWorkPath)
 	if err != nil {
 		return nil, err
