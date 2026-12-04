@@ -3,6 +3,7 @@ package osvdev
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,7 +16,7 @@ const (
 
 func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OSV, error) {
 
-	if vuln, ok := c.Cache.Get(vulnId); ok {
+	if vuln, ok := c.Cache.GetVulnerability(vulnId); ok {
 		return vuln, nil
 	}
 	url := queryVulnerabilityURL + vulnId
@@ -30,7 +31,7 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OS
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
-			return models.OSV{}, nil
+			return models.OSV{}, errors.New("NotFound")
 		}
 		return models.OSV{}, fmt.Errorf("failed to get vulnerability details for %s: %s", vulnId, resp.Status)
 	}
@@ -39,7 +40,7 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OS
 		return models.OSV{}, err
 	}
 
-	c.Cache.Set(vulnId, vulnDetail)
+	c.Cache.SetVulnerability(vulnId, vulnDetail)
 
 	return vulnDetail, nil
 }

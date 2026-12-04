@@ -28,7 +28,7 @@ func PrintPackageVulnerabilities(modVulns []*models.ModuleVulnerabilities) {
 	t.AppendHeader(table.Row{"CVE", "Severity", "Module", "Installed", "Fixed"})
 	for _, mv := range modVulns {
 		for _, vulnDetail := range mv.Vulnerabilities {
-			t.AppendRow(table.Row{vulnDetail.ID, vulnDetail.Severity, mv.Name, mv.Version, vulnDetail.FixedVersion})
+			t.AppendRow(table.Row{vulnDetail.ID, vulnDetail.MaxSeverity, mv.Name, mv.Version, vulnDetail.MaxFixedVersion})
 		}
 
 	}

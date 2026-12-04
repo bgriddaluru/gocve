@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/bgriddaluru/gocve/pkg/models"
@@ -56,16 +57,12 @@ func (r *Workflow) remediateForManifest(ctx context.Context, manifestPath string
 	// moduleResult := models.NewModuleScanResult(modulePath, modVulns)
 
 	for _, modVuln := range modVulns {
-		if reason, skip := r.skipVulnerability(modVuln.Assessment); skip {
-			vulnList := make([]string, 0, len(modVuln.Vulnerabilities))
-			for _, v := range modVuln.Vulnerabilities {
-				vulnList = append(vulnList, v.ID)
-			}
-			r.logger.Info("Skipping vulnerability:", strings.Join(vulnList, ", "), "Reason:", reason)
+		if reason, skip := r.skipVulnerability(modVuln); skip {
+			r.logger.Info("Skipping vulnerability:", strings.Join(modVuln.GetAliases(), ", "), "Reason:", reason)
 			continue
 		}
 
-		moduleName, fixedVersion := modVuln.Module.Name, modVuln.Assessment.FixedVersion
+		moduleName, fixedVersion := modVuln.Module.Name, modVuln.Summary.MaxFixedVersion
 		if err := oscmd.UpgradeModule(ctx, manifestPath, moduleName, fixedVersion, r.logger); err != nil {
 			result.AddError("upgrade", manifestPath, modVuln.Module.Name, err)
 			return updated, err
@@ -77,30 +74,50 @@ func (r *Workflow) remediateForManifest(ctx context.Context, manifestPath string
 		}
 	}
 
-	if !updated {
-		r.logger.Info("No eligible vulnerabilities selected for remediation in module:", manifestPath)
-		return false, nil
+	if updated {
+		if err := oscmd.TidyModule(ctx, manifestPath, r.logger); err != nil {
+			result.AddError("tidy", manifestPath, "", err)
+			return updated, err
+		}
 	}
-	if err := oscmd.TidyModule(ctx, manifestPath, r.logger); err != nil {
-		result.AddError("tidy", manifestPath, "", err)
-		return updated, err
-	}
+
 	return updated, nil
 }
 
-func (r *Workflow) skipVulnerability(assessment models.VulnerabilityAssessment) (string, bool) {
-	skip := false
-	reason := ""
-	if assessment.FixedVersion == "" {
-		skip = true
-		reason = "no_fixed_version"
+func (r *Workflow) skipVulnerability(modVuln *models.ModuleVulnerabilities) (reason string, skip bool) {
+
+	if modVuln.Summary.MaxFixedVersion == "" {
+		skip, reason = true, "no_fixed_version"
+		return
 	}
-	if r.config.IgnoreUnknownSeverity && strings.ToLower(assessment.Severity) == "unknown" {
-		skip = true
-		reason = "unknown_severity"
+	if r.config.IgnoreUnknownSeverity && strings.ToLower(modVuln.Summary.MaxSeverity) == "unknown" {
+		skip, reason = true, "unknown_severity"
+		return
+	}
+	if len(r.config.Vulns) > 0 {
+		found := false
+		for alias := range modVuln.IterateAliases() {
+			if slices.Contains(r.config.Vulns, alias) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			skip, reason = true, "not_in_user_specified_vulns_list"
+			return
+		}
 	}
 
-	return reason, skip
+	if len(r.config.SkipVulns) > 0 {
+		for alias := range modVuln.IterateAliases() {
+			if slices.Contains(r.config.SkipVulns, alias) {
+				skip, reason = true, "in_skip_vulns_list"
+				return
+			}
+		}
+	}
+
+	return
 }
 
 func (r *Workflow) updateResolvedVersionInResult(_ context.Context, result *models.RemediationResult) error {

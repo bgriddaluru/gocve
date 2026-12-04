@@ -41,7 +41,7 @@ func (a *Advisory) DiscoverVulnerabilities(ctx context.Context, modules []models
 		return nil, err
 	}
 
-	err = a.EnrichWithVulnerabilityAliases(ctx, modVulns)
+	err = a.EnrichWithAliases(ctx, modVulns)
 	if err != nil {
 		return nil, err
 	}
@@ -52,17 +52,26 @@ func (a *Advisory) DiscoverVulnerabilities(ctx context.Context, modules []models
 	}
 
 	filtered := a.FilterVulnerabilities(modVulns)
-	a.printPackageVulnerabilities(filtered)
+
+	if a.config.Debug {
+		for _, mv := range modVulns {
+			for _, vulnSummary := range mv.Vulnerabilities {
+				a.logger.Debug("CVE:", vulnSummary.ID, "Severity:", mv.Summary.MaxSeverity, "Module:", mv.Name, "Installed Version:", mv.Version, "Fixed Version:", mv.Summary.MaxFixedVersion, "Aliases:", vulnSummary.Aliases)
+			}
+		}
+		a.logger.Debug("-----------------------------")
+	}
+
 	return filtered, err
 }
 
 func (a *Advisory) FilterVulnerabilities(modVulns []*models.ModuleVulnerabilities) []*models.ModuleVulnerabilities {
 	var filtered []*models.ModuleVulnerabilities
 	for _, mod := range modVulns {
-		if a.config.IgnoreUnfixed && mod.Assessment.FixedVersion == "" {
+		if a.config.IgnoreUnfixed && mod.Summary.MaxFixedVersion == "" {
 			continue
 		}
-		if a.config.IgnoreUnknownSeverity && mod.Assessment.Severity == "UNKNOWN" {
+		if a.config.IgnoreUnknownSeverity && mod.Summary.MaxSeverity == "UNKNOWN" {
 			continue
 		}
 		var vulns []*models.Vulnerability
@@ -78,7 +87,7 @@ func (a *Advisory) FilterVulnerabilities(modVulns []*models.ModuleVulnerabilitie
 }
 
 // EnrichWithVulnerabilityAliases merges equivalent findings per module version, preferring CVE IDs over Go and GHSA IDs.
-func (a *Advisory) EnrichWithVulnerabilityAliases(ctx context.Context, modVulns []*models.ModuleVulnerabilities) error {
+func (a *Advisory) EnrichWithAliases(ctx context.Context, modVulns []*models.ModuleVulnerabilities) error {
 	// Add aliases for each vulnerability
 	for _, mod := range modVulns {
 		for _, vulnDetail := range mod.Vulnerabilities {
@@ -94,68 +103,17 @@ func (a *Advisory) EnrichWithVulnerabilityAliases(ctx context.Context, modVulns 
 	return nil
 }
 
-func deduplicateVulnerabilities(vulns []*models.Vulnerability) []*models.Vulnerability {
-	parent := make(map[string]string)
-	var find func(string) string
-	find = func(id string) string {
-		if _, exists := parent[id]; !exists {
-			parent[id] = id
-		}
-		if parent[id] != id {
-			parent[id] = find(parent[id])
-		}
-		return parent[id]
-	}
-
-	union := func(id1, id2 string) {
-		pid1 := find(id1)
-		pid2 := find(id2)
-		if pid1 != pid2 {
-			pid := min(pid1, pid2)
-			parent[pid2], parent[pid1] = pid, pid
-		}
-	}
-
-	for _, vuln := range vulns {
-		for _, alias := range vuln.Aliases {
-			union(vuln.ID, alias)
-		}
-	}
-
-	var dedupedVulns []*models.Vulnerability
-	seen := make(map[string]*models.Vulnerability)
-	for _, vuln := range vulns {
-		p := find(vuln.ID)
-		existing := seen[p]
-		if existing == nil {
-			seen[p] = &models.Vulnerability{
-				ID:      vuln.ID,
-				Aliases: vuln.Aliases,
-			}
-			dedupedVulns = append(dedupedVulns, seen[p])
-		} else {
-			for _, alias := range vuln.Aliases {
-				if !slices.Contains(existing.Aliases, alias) {
-					existing.Aliases = append(existing.Aliases, alias)
-				}
-			}
-		}
-	}
-
-	return dedupedVulns
-}
-
 // TODO: Handle when multiple CVE IDs are associated with single GO vulnerability
 
 // Enrich with fixed version and severity for each vulnerability. This is combined result from all the vulnerabilities associated with the module. Highest severity and latest fixed version are recorded.
 func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVulns []*models.ModuleVulnerabilities) error {
-	// Enrich package summary details
+	// Enrich vulnerability summary details
 	for _, mod := range modVulns {
 		for _, vuln := range mod.Vulnerabilities {
 			goVulnID, cveVulnID, ghsaVulnID := findVulnerabilityIDs(vuln.ID, vuln.Aliases)
 
 			if cveVulnID == "" {
-				vuln.Severity, mod.Assessment.Severity = "UNKNOWN", "UNKNOWN"
+				vuln.MaxSeverity, mod.Summary.MaxSeverity = "UNKNOWN", "UNKNOWN"
 				// Skip filling the fixed version if there is no associated CVE ID for GO and GHSA vulnerabilities
 				continue
 			}
@@ -163,7 +121,8 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 			vuln.ID = cveVulnID
 			cveVulnDetail, err := a.vulnDetailClient.GetVulnerability(ctx, cveVulnID)
 			if err != nil {
-				return fmt.Errorf("get vulnerability from cache: %w", err)
+				// Fix this to use logger
+				return fmt.Errorf("get vulnerability: %w", err)
 			}
 			var fixedVersion string
 			if goVulnID != "" {
@@ -197,16 +156,16 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 				fixedVersion = "v" + fixedVersion
 			}
 
-			if vuln.FixedVersion == "" || fixedVersion > vuln.FixedVersion {
-				vuln.FixedVersion = fixedVersion
+			if vuln.MaxFixedVersion == "" || fixedVersion > vuln.MaxFixedVersion {
+				vuln.MaxFixedVersion = fixedVersion
 			}
 
-			if mod.Assessment.FixedVersion == "" || fixedVersion > mod.Assessment.FixedVersion {
-				mod.Assessment.FixedVersion = fixedVersion
+			if mod.Summary.MaxFixedVersion == "" || fixedVersion > mod.Summary.MaxFixedVersion {
+				mod.Summary.MaxFixedVersion = fixedVersion
 			}
 
-			mod.Assessment.Severity = severity.GetHighestSeverity(mod.Assessment.Severity, severityStr)
-			vuln.Severity = severity.GetHighestSeverity(vuln.Severity, severityStr)
+			mod.Summary.MaxSeverity = severity.GetHighestSeverity(mod.Summary.MaxSeverity, severityStr)
+			vuln.MaxSeverity = severity.GetHighestSeverity(vuln.MaxSeverity, severityStr)
 		}
 	}
 	return nil
@@ -228,11 +187,54 @@ func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID, ghsaID 
 	return goID, cveID, ghsaID
 }
 
-func (a *Advisory) printPackageVulnerabilities(modVulns []*models.ModuleVulnerabilities) {
-	for _, mv := range modVulns {
-		for _, vulnSummary := range mv.Vulnerabilities {
-			a.logger.Debug("CVE:", vulnSummary.ID, "Severity:", mv.Assessment.Severity, "Module:", mv.Name, "Installed Version:", mv.Version, "Fixed Version:", mv.Assessment.FixedVersion, "Aliases:", vulnSummary.Aliases)
+func deduplicateVulnerabilities(vulns []*models.Vulnerability) []*models.Vulnerability {
+	parent := make(map[string]string)
+	var find func(string) string
+	find = func(id string) string {
+		if _, exists := parent[id]; !exists {
+			parent[id] = id
+		}
+		if parent[id] != id {
+			parent[id] = find(parent[id])
+		}
+		return parent[id]
+	}
+
+	union := func(id1, id2 string) {
+		pid1 := find(id1)
+		pid2 := find(id2)
+		if pid1 != pid2 {
+			pid := min(pid1, pid2)
+			parent[pid2], parent[pid1] = pid, pid
 		}
 	}
-	a.logger.Debug("-----------------------------")
+
+	// Union-Find to group IDs by alias
+	for _, vuln := range vulns {
+		for _, alias := range vuln.Aliases {
+			union(vuln.ID, alias)
+		}
+	}
+
+	var dedupedVulns []*models.Vulnerability
+	seen := make(map[string]*models.Vulnerability)
+	for _, vuln := range vulns {
+		p := find(vuln.ID)
+		existing := seen[p]
+		if existing == nil {
+			seen[p] = &models.Vulnerability{
+				ID:      vuln.ID,
+				Aliases: vuln.Aliases,
+			}
+			dedupedVulns = append(dedupedVulns, seen[p])
+		} else {
+			for _, alias := range vuln.Aliases {
+				if !slices.Contains(existing.Aliases, alias) {
+					existing.Aliases = append(existing.Aliases, alias)
+				}
+			}
+		}
+	}
+
+	return dedupedVulns
 }

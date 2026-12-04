@@ -1,6 +1,9 @@
 package models
 
-import "fmt"
+import (
+	"fmt"
+	"iter"
+)
 
 type ManifestInfo struct {
 	Path          string
@@ -12,21 +15,43 @@ type Module struct {
 	Version string
 }
 
-type VulnerabilityAssessment struct {
-	Severity     string
-	FixedVersion string
+type VulnerabilitySummary struct {
+	MaxSeverity     string
+	MaxFixedVersion string
 }
 
 type Vulnerability struct {
 	ID      string
 	Aliases []string
-	VulnerabilityAssessment
+	VulnerabilitySummary
 }
 
 type ModuleVulnerabilities struct {
 	Module
 	Vulnerabilities []*Vulnerability
-	Assessment      VulnerabilityAssessment
+	Summary         VulnerabilitySummary
+}
+
+func (m ModuleVulnerabilities) IterateAliases() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, vuln := range m.Vulnerabilities {
+			for _, alias := range vuln.Aliases {
+				if !yield(alias) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (m ModuleVulnerabilities) GetAliases() []string {
+	aliases := []string{}
+	for _, vuln := range m.Vulnerabilities {
+		for _, alias := range vuln.Aliases {
+			aliases = append(aliases, alias)
+		}
+	}
+	return aliases
 }
 
 type ModuleVulnerabilitiesMap map[string]*ModuleVulnerabilities

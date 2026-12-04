@@ -3,20 +3,31 @@ package cache
 import "github.com/bgriddaluru/gocve/pkg/models"
 
 type Cache struct {
-	data map[string]models.OSV
+	modVuln    map[string]models.ModuleVulnerabilities
+	vulnDetail map[string]models.OSV
 }
 
 func NewCache() *Cache {
 	return &Cache{
-		data: make(map[string]models.OSV),
+		modVuln:    make(map[string]models.ModuleVulnerabilities),
+		vulnDetail: make(map[string]models.OSV),
 	}
 }
 
-func (c *Cache) Get(id string) (models.OSV, bool) {
-	vuln, ok := c.data[id]
+func (c *Cache) GetVulnerability(id string) (models.OSV, bool) {
+	vuln, ok := c.vulnDetail[id]
 	return vuln, ok
 }
 
-func (c *Cache) Set(id string, vuln models.OSV) {
-	c.data[id] = vuln
+func (c *Cache) SetVulnerability(id string, vuln models.OSV) {
+	c.vulnDetail[id] = vuln
+}
+
+func (c *Cache) GetModuleVulnerabilities(module string) (models.ModuleVulnerabilities, bool) {
+	modVuln, ok := c.modVuln[module]
+	return modVuln, ok
+}
+
+func (c *Cache) SetModuleVulnerabilities(module string, modVuln models.ModuleVulnerabilities) {
+	c.modVuln[module] = modVuln
 }

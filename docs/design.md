@@ -162,6 +162,66 @@ See the [Go database specification][go-db], [CVE record format][cve-schema],
 [NVD explanation][nvd-faq], [GitHub advisory documentation][ghsa], and
 [OSV data sources][osv-data].
 
+#### Go vulnerability database details
+
+The `vulndetail/provider/govulndb` client implements the vulnerability-detail
+provider interface using `GET https://vuln.go.dev/ID/{GO-ID}.json`. The
+[official API specification][go-db] also documents `.json.gz` responses and the
+`/index/db.json`, `/index/modules.json`, and `/index/vulns.json` endpoints.
+Individual records are already OSV, so the client decodes directly into the
+existing model without a separate Go database model or conversion.
+
+The provider validates GO IDs, honors request contexts, and caches successful
+records under `govulndb:` keys to avoid mixing sources in a shared cache.
+HTTP failures (including 404), invalid JSON, mismatched IDs, and withdrawn
+records return errors and are not cached. Module identities, aliases, and
+affected/fixed version events are preserved. In particular, standard-library
+and Go command entries use `stdlib` and `toolchain`, respectively.
+Missing severity remains absent; the provider does not invent a CVSS score or
+follow aliases to another source. Extra OSV fields outside the current model
+are ignored. Provider selection remains unchanged, with OSV.dev as the default.
+
+#### CVE-to-OSV normalization
+
+The `vulndetail/provider/cvelistv5` client implements the vulnerability-detail
+provider interface using raw JSON from the official CVE List repository:
+`https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/{year}/{bucket}/{id}.json`.
+The bucket replaces the final three numeric ID digits with `xxx`, preserving
+leading zeros (for example, `CVE-2014-0160` uses `2014/0xxx`).
+The client validates IDs, honors request contexts, converts records to OSV,
+and caches successful results under provider-specific keys. HTTP failures,
+including 404, and decoding/conversion failures return errors; unlike the
+existing OSV.dev provider, a missing record is not an empty successful result.
+The default provider remains OSV.dev; this client is not yet wired into selection.
+
+`models.CVE.ToOSV` converts the subset of CVE JSON 5.x represented by
+`models.OSV`; it does not fetch records or change the configured provider.
+The model retains only CVE ID/state, affected package/version data, CVSS vectors,
+and reference URLs. ID/state are needed to identify records and reject withdrawn
+entries. It uses CNA affected entries and collects CVSS v2/v3/v4 vectors from
+both CNA and ADP containers. Existing severity utilities derive numeric scores
+and ratings from these vectors. Other metrics, such as SSVC, are not converted.
+
+Only Go package identities are supported: `packageName` with a recognized Go
+collection URL (`https://pkg.go.dev` or `https://golang.org/pkg`), or a
+versionless `pkg:golang/` PURL. Package/import paths are preserved, not guessed
+to be module roots. Product names are not used to invent package identities.
+Recognized GO/GHSA advisory references are treated as aliases:
+recognized URLs are `pkg.go.dev/vuln/GO-...`, `vuln.go.dev/ID/GO-...` (with or
+without `.json`), and GitHub global or repository security advisory URLs.
+Aliases from CNA/ADP references are deduplicated; arbitrary links are ignored.
+References alone do not guarantee that advisories describe the same issue.
+
+Explicit affected versions and semver ranges are converted, including inclusive
+upper bounds, unbounded ranges, and sorted status changes. Exclusive boundaries
+become OSV `limit` events and inclusive boundaries become `last_affected`;
+neither is promoted to a reported fix. Disjoint affected intervals remain
+separate OSV ranges. Rejected records, unknown version statuses, overlapping
+version entries, default-affected products, and unsupported identities/version
+schemes return errors rather than incomplete successful results. Missing CVSS
+data remains absent. Descriptions, provider metadata, and applicability
+constraints are not retained, and reference URLs are used only for aliases.
+
 **Why consult multiple record views?** They contain complementary information:
 Go-specific affected ranges and symbols can be more actionable for Go modules,
 while an aliased CVE or GHSA record may supply severity. Different curation
