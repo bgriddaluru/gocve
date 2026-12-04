@@ -16,11 +16,6 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnID string) (models.OS
 	if err := models.ValidateCVEID(vulnID); err != nil {
 		return models.OSV{}, err
 	}
-	// Shared caches must not mix CVE List records with OSV.dev records.
-	cacheKey := "cvelistv5:" + vulnID
-	if vuln, ok := c.Cache.GetVulnerability(cacheKey); ok {
-		return vuln, nil
-	}
 	parts := strings.Split(vulnID, "-")
 	year, number := parts[1], parts[2]
 	bucket := number[:len(number)-3] + "xxx"
@@ -48,6 +43,5 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnID string) (models.OS
 	if err != nil {
 		return models.OSV{}, fmt.Errorf("convert CVE List record %s: %w", vulnID, err)
 	}
-	c.Cache.SetVulnerability(cacheKey, vuln)
 	return vuln, nil
 }

@@ -16,9 +16,6 @@ const (
 
 func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OSV, error) {
 
-	if vuln, ok := c.Cache.GetVulnerability(vulnId); ok {
-		return vuln, nil
-	}
 	url := queryVulnerabilityURL + vulnId
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -39,8 +36,6 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnId string) (models.OS
 	if err := json.NewDecoder(resp.Body).Decode(&vulnDetail); err != nil {
 		return models.OSV{}, err
 	}
-
-	c.Cache.SetVulnerability(vulnId, vulnDetail)
 
 	return vulnDetail, nil
 }

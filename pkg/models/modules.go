@@ -28,7 +28,7 @@ type Vulnerability struct {
 
 type ModuleVulnerabilities struct {
 	Module
-	Vulnerabilities []*Vulnerability
+	Vulnerabilities []Vulnerability
 	Summary         VulnerabilitySummary
 }
 
@@ -67,11 +67,11 @@ func (m ModuleVulnerabilitiesMap) Insert(moduleName, version, vulnID string) {
 				Name:    moduleName,
 				Version: version,
 			},
-			Vulnerabilities: make([]*Vulnerability, 0),
+			Vulnerabilities: make([]Vulnerability, 0),
 		}
 	}
 	vulnEntry := m[key]
-	vulnEntry.Vulnerabilities = append(vulnEntry.Vulnerabilities, &Vulnerability{
+	vulnEntry.Vulnerabilities = append(vulnEntry.Vulnerabilities, Vulnerability{
 		ID:      vulnID,
 		Aliases: []string{vulnID},
 	})

@@ -8,7 +8,6 @@ import (
 	"github.com/bgriddaluru/gocve/pkg/advisory/vulndetail/provider/cvelistv5"
 	"github.com/bgriddaluru/gocve/pkg/advisory/vulndetail/provider/govulndb"
 	"github.com/bgriddaluru/gocve/pkg/advisory/vulndetail/provider/osvdev"
-	"github.com/bgriddaluru/gocve/pkg/cache"
 	"github.com/bgriddaluru/gocve/pkg/models"
 	"github.com/bgriddaluru/gocve/pkg/utils/logger"
 )
@@ -19,20 +18,18 @@ type Provider interface {
 
 type VulnerabilityDetail struct {
 	config            models.Config
-	cache             *cache.Cache
 	logger            *logger.Logger
 	osvprovider       Provider
 	cvelistv5provider Provider
 	govulndbprovider  Provider
 }
 
-func New(config models.Config, cache *cache.Cache, logger *logger.Logger) *VulnerabilityDetail {
-	provider := osvdev.NewClient(logger, cache)
-	cvelistv5provider := cvelistv5.NewClient(logger, cache)
-	govulndbprovider := govulndb.NewClient(logger, cache)
+func New(config models.Config, logger *logger.Logger) *VulnerabilityDetail {
+	provider := osvdev.NewClient(logger)
+	cvelistv5provider := cvelistv5.NewClient(logger)
+	govulndbprovider := govulndb.NewClient(logger)
 	return &VulnerabilityDetail{
 		config:            config,
-		cache:             cache,
 		logger:            logger,
 		osvprovider:       provider,
 		cvelistv5provider: cvelistv5provider,

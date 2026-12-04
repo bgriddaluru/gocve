@@ -171,8 +171,9 @@ provider interface using `GET https://vuln.go.dev/ID/{GO-ID}.json`. The
 Individual records are already OSV, so the client decodes directly into the
 existing model without a separate Go database model or conversion.
 
-The provider validates GO IDs, honors request contexts, and caches successful
-records under `govulndb:` keys to avoid mixing sources in a shared cache.
+The provider validates GO IDs and honors request contexts. The advisory layer
+caches successful vulnerability-detail lookups by requested ID, including
+records returned by fallback providers; providers do not access the cache.
 HTTP failures (including 404), invalid JSON, mismatched IDs, and withdrawn
 records return errors and are not cached. Module identities, aliases, and
 affected/fixed version events are preserved. In particular, standard-library
@@ -188,8 +189,8 @@ provider interface using raw JSON from the official CVE List repository:
 `https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/{year}/{bucket}/{id}.json`.
 The bucket replaces the final three numeric ID digits with `xxx`, preserving
 leading zeros (for example, `CVE-2014-0160` uses `2014/0xxx`).
-The client validates IDs, honors request contexts, converts records to OSV,
-and caches successful results under provider-specific keys. HTTP failures,
+The client validates IDs, honors request contexts, and converts records to OSV.
+Successful results are cached by the advisory layer, not the provider. HTTP failures,
 including 404, and decoding/conversion failures return errors; unlike the
 existing OSV.dev provider, a missing record is not an empty successful result.
 The default provider remains OSV.dev; this client is not yet wired into selection.
@@ -432,7 +433,7 @@ User verification: review changes -> tests -> another scan
 | [Scanner](../pkg/scan/scan.go) | Coordinates per-module scans, filters findings, and prints tables. |
 | [Advisory layer](../pkg/advisory/advisory.go) | Provider abstraction, alias grouping, fixed-version enrichment, and severity enrichment. |
 | [OSV provider](../pkg/advisory/provider/osvdev/package_query.go) | Batched package queries, pagination, and [advisory detail lookups](../pkg/advisory/provider/osvdev/vuln_query.go). |
-| [Cache](../pkg/cache/cache.go) | In-memory advisory-detail records keyed by requested ID, reused during the scan. No persistent database or offline mode. |
+| [Cache](../pkg/cache/cache.go) | In-memory advisory-detail records keyed by requested ID and fully enriched module results keyed by `name@version`, reused during the scan. Module results are cached before filtering, including modules with no vulnerabilities; only uncached module versions are sent to discovery. No persistent database or offline mode. |
 | [Fixed-version helper](../pkg/osvutils/fixedversion/fixedversion.go) | Matches Go semantic-version intervals to the installed version. |
 | [Severity helper](../pkg/osvutils/severity/severity.go) | Parses supported CVSS vectors and derives a rating. |
 | [Remediator](../pkg/remediate/remediate.go) | Runs Go commands and records successful upgrade requests, skips, and failures. |

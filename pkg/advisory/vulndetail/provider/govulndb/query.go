@@ -18,10 +18,6 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnID string) (models.OS
 	if !goIDPattern.MatchString(vulnID) {
 		return models.OSV{}, fmt.Errorf("invalid Go vulnerability ID %q", vulnID)
 	}
-	cacheKey := "govulndb:" + vulnID
-	if vuln, ok := c.Cache.GetVulnerability(cacheKey); ok {
-		return vuln, nil
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryVulnerabilityURL+vulnID+".json", nil)
 	if err != nil {
 		return models.OSV{}, fmt.Errorf("create Go vulnerability database request for %s: %w", vulnID, err)
@@ -47,6 +43,5 @@ func (c *Client) GetVulnerability(ctx context.Context, vulnID string) (models.OS
 	if record.Withdrawn != "" {
 		return models.OSV{}, fmt.Errorf("Go vulnerability record %s was withdrawn at %s", vulnID, record.Withdrawn)
 	}
-	c.Cache.SetVulnerability(cacheKey, record.OSV)
 	return record.OSV, nil
 }

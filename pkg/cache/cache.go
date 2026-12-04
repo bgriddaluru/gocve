@@ -1,6 +1,10 @@
 package cache
 
-import "github.com/bgriddaluru/gocve/pkg/models"
+import (
+	"slices"
+
+	"github.com/bgriddaluru/gocve/pkg/models"
+)
 
 type Cache struct {
 	modVuln    map[string]models.ModuleVulnerabilities
@@ -25,9 +29,17 @@ func (c *Cache) SetVulnerability(id string, vuln models.OSV) {
 
 func (c *Cache) GetModuleVulnerabilities(module string) (models.ModuleVulnerabilities, bool) {
 	modVuln, ok := c.modVuln[module]
+	modVuln.Vulnerabilities = slices.Clone(modVuln.Vulnerabilities)
+	for i := range modVuln.Vulnerabilities {
+		modVuln.Vulnerabilities[i].Aliases = slices.Clone(modVuln.Vulnerabilities[i].Aliases)
+	}
 	return modVuln, ok
 }
 
 func (c *Cache) SetModuleVulnerabilities(module string, modVuln models.ModuleVulnerabilities) {
+	modVuln.Vulnerabilities = slices.Clone(modVuln.Vulnerabilities)
+	for i := range modVuln.Vulnerabilities {
+		modVuln.Vulnerabilities[i].Aliases = slices.Clone(modVuln.Vulnerabilities[i].Aliases)
+	}
 	c.modVuln[module] = modVuln
 }
