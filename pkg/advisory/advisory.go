@@ -35,6 +35,9 @@ func New(_ string, cache *cache.Cache, logger *logger.Logger, config models.Conf
 }
 
 func (a *Advisory) GetVulnerability(ctx context.Context, id string) (models.OSV, error) {
+	if id == "" {
+		return models.OSV{}, fmt.Errorf("vulnerability ID cannot be empty")
+	}
 	if vuln, ok := a.cache.GetVulnerability(id); ok {
 		return vuln, nil
 	}
@@ -149,50 +152,42 @@ func (a *Advisory) EnrichWithAliases(ctx context.Context, modVulns []*models.Mod
 // TODO: Handle when multiple CVE IDs are associated with single GO vulnerability
 
 // Enrich with fixed version and severity for each vulnerability. This is combined result from all the vulnerabilities associated with the module. Highest severity and latest fixed version are recorded.
-func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVulns []*models.ModuleVulnerabilities) error {
+func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVulns []*models.ModuleVulnerabilities) (err error) {
 	// Enrich vulnerability summary details
 	for _, mod := range modVulns {
 		for i := range mod.Vulnerabilities {
+			severityStr, fixedVersion := "UNKNOWN", ""
 			vuln := &mod.Vulnerabilities[i]
 			goVulnID, cveVulnID, ghsaVulnID := findVulnerabilityIDs(vuln.ID, vuln.Aliases)
+			var cveVulnDetail, goVulnDetail, ghsaVulnDetail models.OSV
+			if cveVulnID != "" {
+				// Prefer CVE ID over other IDs for the vulnerability
+				vuln.ID = cveVulnID
+				var err error
+				if cveVulnDetail, err = a.GetVulnerability(ctx, cveVulnID); err != nil {
+					return fmt.Errorf("get vulnerability: %w", err)
+				}
+			}
 
-			if cveVulnID == "" {
-				vuln.MaxSeverity, mod.Summary.MaxSeverity = "UNKNOWN", "UNKNOWN"
-				// Skip filling the fixed version if there is no associated CVE ID for GO and GHSA vulnerabilities
-				continue
-			}
-			// Prefer CVE ID over other IDs for the vulnerability
-			vuln.ID = cveVulnID
-			cveVulnDetail, err := a.GetVulnerability(ctx, cveVulnID)
-			if err != nil {
-				// Fix this to use logger
-				return fmt.Errorf("get vulnerability: %w", err)
-			}
-			var fixedVersion string
 			if goVulnID != "" {
-				goVulnDetail, err := a.GetVulnerability(ctx, goVulnID)
-				if err != nil {
+				if goVulnDetail, err = a.GetVulnerability(ctx, goVulnID); err != nil {
 					return fmt.Errorf("get vulnerability: %w", err)
 				}
 				// Find fixed version from Go vulnerability details
-				fixedVersion, err = fixedversion.Find(goVulnDetail.Affected, mod.Name, mod.Version)
-				if err != nil {
+				if fixedVersion, err = fixedversion.Find(goVulnDetail.Affected, mod.Name, mod.Version); err != nil {
 					return fmt.Errorf("find fixed version for %s@%s: %w", mod.Name, mod.Version, err)
 				}
 			} else if ghsaVulnID != "" {
-				ghsaVulnDetail, err := a.GetVulnerability(ctx, ghsaVulnID)
-				if err != nil {
+				if ghsaVulnDetail, err = a.GetVulnerability(ctx, ghsaVulnID); err != nil {
 					return fmt.Errorf("get vulnerability: %w", err)
 				}
-				fixedVersion, err = fixedversion.Find(ghsaVulnDetail.Affected, mod.Name, mod.Version)
-				if err != nil {
+				if fixedVersion, err = fixedversion.Find(ghsaVulnDetail.Affected, mod.Name, mod.Version); err != nil {
 					return fmt.Errorf("find fixed version for %s@%s: %w", mod.Name, mod.Version, err)
 				}
 			}
 
 			// Caluclate severity for the vulnerability
-			severityStr, err := severity.CalculateSeverity(cveVulnDetail.Severity)
-			if err != nil {
+			if severityStr, err = severity.CalculateSeverity(cveVulnDetail.Severity); err != nil {
 				return fmt.Errorf("calculate severity score: %w", err)
 			}
 
@@ -200,16 +195,13 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 				fixedVersion = "v" + fixedVersion
 			}
 
-			if vuln.MaxFixedVersion == "" || fixedVersion > vuln.MaxFixedVersion {
-				vuln.MaxFixedVersion = fixedVersion
-			}
-
-			if mod.Summary.MaxFixedVersion == "" || fixedVersion > mod.Summary.MaxFixedVersion {
-				mod.Summary.MaxFixedVersion = fixedVersion
-			}
-
-			mod.Summary.MaxSeverity = severity.GetHighestSeverity(mod.Summary.MaxSeverity, severityStr)
+			// Update the maximum fixed version and severity for the vulnerability
+			vuln.MaxFixedVersion = max(vuln.MaxFixedVersion, fixedVersion)
 			vuln.MaxSeverity = severity.GetHighestSeverity(vuln.MaxSeverity, severityStr)
+
+			// Update the maximum fixed version and severity for the module summary as well
+			mod.Summary.MaxFixedVersion = max(mod.Summary.MaxFixedVersion, fixedVersion)
+			mod.Summary.MaxSeverity = severity.GetHighestSeverity(mod.Summary.MaxSeverity, severityStr)
 		}
 	}
 	return nil
