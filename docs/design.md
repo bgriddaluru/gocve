@@ -214,402 +214,46 @@ Some CVE details are not populated in osv.dev. So these details are queried from
 
 **Go Vulnerability DB** - Go package vulnerabilities
 
-#### 
+### 6.2 Architecture
 
+![Architecture](.images/gocve-architecture.png)
 
+### 6.3 Vulnerability Discovery
 
-### 6.2 Architecture and ownership
+#### vulnDiscovery
 
-```text
-CLI: scan / remediate
-        |
-        v
-Discover modules and workspaces; parse go.mod requirements
-        |
-        v
-OSV batch query: module path + version + ecosystem "Go"
-        |
-        v
-Fetch advisory details; collect aliases; deduplicate per dependency
-        |
-        v
-Enrich: GO record -> fixed version; CVE record -> severity
-        |
-        +--> Apply filters -> table and optional JSON scan report
-        |
-        +--> Remediate eligible findings with Go commands
-                 |
-                 v
-             Tidy / workspace sync / read resolved versions
-                 |
-                 v
-             Optional JSON remediation report
+Only OSV.dev is currently used for vulnerability discovery, through
+`POST https://api.osv.dev/v1/querybatch`. It matches Go module paths and
+installed versions to vulnerability IDs. Results can be paginated even for a
+single module; the client follows continuation tokens and combines all pages.
 
-User verification: review changes -> tests -> another scan
-```
+#### vulnDetail
 
-| Component | Responsibility |
+Vulnerability details come from OSV.dev, the Go vulnerability database, and
+CVE List V5:
+
+| Provider | Endpoint |
 | --- | --- |
-| [cmd](../cmd/root.go) | Cobra commands, shared flags, configuration, cancellation, and command errors. |
-| [Go module utilities](../pkg/gomod/module_discovery.go) | Repository traversal and workspace association; [dependency parsing](../pkg/gomod/packages.go) reads requirements. |
-| [Scanner](../pkg/scan/scan.go) | Coordinates per-module scans, filters findings, and prints tables. |
-| [Advisory layer](../pkg/advisory/advisory.go) | Provider abstraction, alias grouping, fixed-version enrichment, and severity enrichment. |
-| [OSV provider](../pkg/advisory/provider/osvdev/package_query.go) | Batched package queries, pagination, and [advisory detail lookups](../pkg/advisory/provider/osvdev/vuln_query.go). |
-| [Cache](../pkg/cache/cache.go) | In-memory advisory-detail records keyed by requested ID and fully enriched module results keyed by `name@version`, reused during the scan. Module results are cached before filtering, including modules with no vulnerabilities; only uncached module versions are sent to discovery. No persistent database or offline mode. |
-| [Fixed-version helper](../pkg/osvutils/fixedversion/fixedversion.go) | Matches Go semantic-version intervals to the installed version. |
-| [Severity helper](../pkg/osvutils/severity/severity.go) | Parses supported CVSS vectors and derives a rating. |
-| [Remediator](../pkg/remediate/remediate.go) | Runs Go commands and records successful upgrade requests, skips, and failures. |
-| [Report models](../pkg/models/reports.go) and [report writer](../cmd/report.go) | Define machine-readable results and persist them separately from console output. |
-
-### 6.3 Module discovery and dependency inventory
-
-The tool walks the requested root recursively. Directory exclusions match
-directory names, not advisory IDs or package names. It discovers module files,
-parses workspace `use` entries, and associates modules encountered under the
-root with their workspace. It does not separately traverse an external module
-just because a workspace references it.
-
-For each discovered module, it parses direct and indirect `require` entries
-from `go.mod`. In the API, a Go **module path** is the package identity; it is not
-an arbitrary imported subpackage path.
-
-This approach avoids building the application or invoking another scanner.
-The trade-off is that the inventory is not obtained from a fully resolved
-`go list` build graph. It does not evaluate function reachability, build tags,
-or whether a vulnerable symbol applies to a particular target OS/architecture.
-Go runtime/toolchain versions are not added as `stdlib` or `toolchain` queries.
-
-Replacement support is incomplete: the parser has limited handling for
-version-qualified `replace` entries, but does not generally resolve replacement
-module identities, local replacements, or workspace replacements. These cases
-must not be treated as reliable effective dependency inventories.
-
-### 6.4 OSV.dev APIs and payloads
-
-The service base URL is `https://api.osv.dev`. The three relevant stable APIs are:
-
-| Endpoint | Request | Response and use |
-| --- | --- | --- |
-| `POST /v1/query` | One package identity plus version, or a supported commit query. | Full matching vulnerability objects, optionally with `next_page_token`. Useful for exploration; gocve does not currently use this endpoint. |
-| `POST /v1/querybatch` | A `queries` array of package/version or commit queries. | One result per input, in the same order. Matches contain IDs and modification timestamps, not full advisory details. This is gocve's discovery endpoint. |
-| `GET /v1/vulns/{id}` | A specific vulnerability identifier in the URL. | One full OSV record for that identifier. Used for aliases, affected ranges, and severity. |
-
-References: [single query][osv-query], [batch query][osv-batch],
-and [ID lookup][osv-vuln]. Other OSV experimental APIs are outside this design.
-
-#### Package/version query
-
-The following illustrative batch uses a public dependency. A single-query
-request uses the inner query object without the `queries` wrapper.
-
-```json
-{
-  "queries": [
-    {
-      "package": {
-        "name": "gopkg.in/yaml.v3",
-        "ecosystem": "Go"
-      },
-      "version": "v3.0.0"
-    }
-  ]
-}
-```
-
-`package.name` is the module path, `ecosystem` is case-sensitive, and `version`
-is the installed version. The API also supports package URLs and commit
-queries, but gocve sends module names and versions. Do not combine a versioned
-package URL with a top-level `version`.
-
-A representative, shortened batch response is:
-
-```json
-{
-  "results": [
-    {
-      "vulns": [
-        {
-          "id": "GO-2022-0603",
-          "modified": "2026-02-04T03:15:39.976408Z"
-        },
-        {
-          "id": "GHSA-hp87-p4gw-j4gq",
-          "modified": "2026-09-10T03:49:23.552237462Z"
-        }
-      ]
-    }
-  ]
-}
-```
-
-An empty result object can mean no matches for that input. If it contains a
-`next_page_token`, however, the client must continue even if that page has no
-vulnerabilities.
-
-The current client:
-
-1. Omits dependency entries with a blank path or version.
-2. Splits queries into batches of at most 1,000 dependencies. This is the
-   client's batching choice, not a statement of the service's query-count limit.
-3. Validates that response count matches query count.
-4. Fetches subsequent pages only for inputs with continuation tokens, retaining
-   the original input/result association.
-5. Fetches advisory details separately and caches successful detail responses.
-
-OSV documents pagination based on result volume: an individual query returning
-more than about 1,000 vulnerabilities or a batch exceeding about 3,000 results.
-Those are service pagination thresholds, not the client's batch-size setting,
-and may change.
-
-#### Advisory details
-
-For example, `GET /v1/vulns/GO-2022-0603` returns a Go advisory whose relevant
-fields include the following excerpt:
-
-```json
-{
-  "id": "GO-2022-0603",
-  "modified": "2026-02-04T03:15:39.976408Z",
-  "aliases": ["CVE-2022-28948", "GHSA-hp87-p4gw-j4gq"],
-  "affected": [
-    {
-      "package": {
-        "name": "gopkg.in/yaml.v3",
-        "ecosystem": "Go"
-      },
-      "ranges": [
-        {
-          "type": "SEMVER",
-          "events": [
-            {"introduced": "0"},
-            {"fixed": "3.0.0-20220521103104-8f96da9f5d5e"}
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-Other useful OSV fields include `summary`, `details`, `references`,
-`published`, `withdrawn`, `severity`, and source-specific metadata. An affected
-entry may include package-specific severity and Go import/symbol information.
-The [OSV models](../pkg/models/osv_schema.go) preserve these fields, but parsing
-them does not mean every field is used in matching, filtering, or reporting.
-
-### 6.5 Correlating GO, CVE, and GHSA records
-
-Use declared OSV `aliases` to connect identifiers, not similar descriptions,
-numeric suffixes, or matching years. The example above links:
-
-```text
-GO-2022-0603 <-> CVE-2022-28948 <-> GHSA-hp87-p4gw-j4gq
-```
-
-These identifiers refer to the same issue, but their records can differ in
-metadata and in how fixes are represented. `related` and `upstream` are
-different OSV relationships and must not automatically be interpreted as
-equivalence.
-
-The current [advisory layer](../pkg/advisory/advisory.go):
-
-1. Fetches details for each matched advisory and collects its declared aliases.
-2. Builds an undirected alias graph for each module-path/installed-version pair.
-3. Merges connected findings, including connections through shared or transitive
-   aliases present in that collected graph.
-4. Chooses a display ID by priority: CVE, then GO, then GHSA, then other IDs.
-   Lexicographic ordering makes selection deterministic within a priority.
-5. Retains the collected IDs in the finding's alias list.
-   Groups are returned in first-seen input order.
-
-The graph is based on collected records; the client does not recursively fetch
-every alias of every alias. Findings in different dependency versions or
-different repository modules remain separate.
-
-The chosen display ID is a reporting convention, not a decision that its record
-is authoritative for every field. For enrichment, the implementation selects
-the first GO ID and first CVE ID from the group. It uses the GO record's
-affected ranges and the CVE record's top-level severity. Multiple GO/CVE records
-in one group are not comprehensively reconciled.
-
-### 6.6 CVSS, severity, and source selection
-
-CVSS concepts and severity bands are introduced in the
-[Vulnerability Overview](#3-vulnerability-overview). In OSV, `severity[].type`
-identifies the scoring scheme and `severity[].score` normally contains a vector
-string, not a numeric string such as `"7.5"`.
-
-The current [severity helper](../pkg/osvutils/severity/severity.go):
-
-- Supports CVSS v2, v3.0, v3.1, and v4.0 vectors.
-- Uses base scores for v2/v3 and the supplied v4 vector, including any threat
-  or environmental metrics present. It does not infer local environmental data.
-- Selects the highest numeric score among the supplied CVSS assessments. This
-  is a tool policy, not a claim that scores across CVSS versions are equivalent.
-- Applies the v3 qualitative scale to v2 scores as an explicit normalization;
-  the native v2 scale differs.
-- Has an Ubuntu-priority fallback when no CVSS assessment is supplied. This is
-  a helper capability, not a separate Ubuntu provider in the Go scan workflow.
-- Returns UNKNOWN for an empty assessment list. Invalid vectors or unsupported
-  assessment types return errors rather than silently becoming UNKNOWN.
-
-Console and JSON findings currently expose the resulting rating, not the
-numeric score, vector, assessor, or CVSS version.
-
-#### Verified example: a CVE alias does not guarantee severity
-
-The public records reviewed on 2026-11-30 illustrate why source selection
-matters:
-
-| Record for the same issue | Relevant data in the reviewed OSV response |
-| --- | --- |
-| [GO-2022-0603][example-go] | Go affected range and a fixed pseudo-version; no top-level severity. |
-| [CVE-2022-28948][example-cve] | Aliases and vulnerability details; no top-level severity. |
-| [GHSA-hp87-p4gw-j4gq][example-ghsa] | Fixed release `3.0.1` and a CVSS v3.1 vector. |
-
-The GHSA record contains:
-
-```json
-{
-  "severity": [
-    {
-      "type": "CVSS_V3",
-      "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-    }
-  ]
-}
-```
-
-This vector has a base score of **7.5 (HIGH)**. The current tool nevertheless
-derives UNKNOWN for this group's severity because it reads the CVE record's
-severity and does not fall back to the GHSA record. Consequently, remediation
-skips the finding even though an aliased record provides severity and fixes.
-Public records can change; this is a dated data example, not a permanent test
-fixture or a claim that every OSV CVE record lacks severity.
-
-**Proposed improvement, not current behavior:** preserve assessment provenance
-and evaluate severity across appropriate aliased records, including GHSA when
-the selected CVE record has none. Define how to handle conflicting assessments
-before adding a direct NVD integration. Missing data must remain visible rather
-than being treated as low risk.
-
-### 6.7 Selecting a candidate fixed version
-
-An OSV semantic-version range describes affected intervals. `introduced` is
-inclusive; `fixed` is exclusive, meaning that the fixed version is not in that
-affected interval. `"introduced": "0"` means all versions before the next
-boundary. `last_affected` is an inclusive affected endpoint, not a fixed
-version, and `limit` is also not a published fix.
-
-The [fixed-version helper](../pkg/osvutils/fixedversion/fixedversion.go) reads
-the selected GO record and:
-
-1. Matches the exact module name and `Go` ecosystem.
-2. Examines `SEMVER` ranges containing the installed version.
-3. Chooses the earliest corresponding fixed boundary across matching intervals.
-4. Returns no candidate when no applicable fixed boundary is available.
-
-Comparisons use Go semantic-version utilities, not string ordering. The advisory
-layer adds a leading `v` to a selected version for Go commands. A candidate may
-be a pseudo-version rather than a tagged release.
-
-This is a candidate for one advisory, not a repository-wide safe-version plan.
-Currently there is no fallback to GHSA affected ranges when GO fix data is
-absent, no aggregate solver for all vulnerabilities in one dependency, and no
-automatic import-path migration for major-version changes.
-
-### 6.8 Remediation sequence and safety
-
-The [remediator](../pkg/remediate/remediate.go) rediscovers the repository layout
-and scans each module before modifying it.
-
-1. Apply the configured finding filters.
-2. Skip findings without a reported fixed version or with UNKNOWN severity.
-3. For each eligible finding, run these commands in the module directory:
-
-   ```text
-   go mod download <module>@<fixed-version>
-   go get <module>@<fixed-version>
-   ```
-
-4. Record each successful upgrade request.
-5. Run `go mod tidy` after processing a module, including when it had no
-   eligible upgrades. Remediation can therefore change files even without a
-   recorded dependency upgrade.
-6. If an upgrade succeeded in a workspace member, run `go work sync` in its
-   associated workspace directory.
-7. Read dependency versions back from `go.mod` after processing, including tidy
-   and workspace synchronization, for the change report.
-
-Go's version selection and workspace synchronization can modify other
-dependencies and produce a resolved version different from the requested one.
-Reports distinguish the scanned previous version, requested version, and
-post-processing resolved version. A requirement removed by tidy is reported as
-removed; a failure to read versions is an error, not proof of removal.
-
-**Current safety boundary:** this is a mutating, non-transactional workflow.
-It stops on processing errors, preserves earlier recorded successes, and does
-not roll back files already changed. Failed Go commands can also leave edits.
-Several findings for one dependency are processed individually rather than as
-one consolidated upgrade plan.
-
-A successful command means that processing completed, not that the application
-builds, every advisory was fixed, or the deployment is safe. The user must
-review all changes, run tests, and scan again. The tool does not automatically
-perform those verification steps.
-
-### 6.9 Reporting and automation contract
-
-Tables remain enabled when JSON output is requested. The separate JSON file is
-the structured automation interface, not redirected console output. Full
-examples and field descriptions are in the [README](../README.md).
-
-Both report types include `schema_version`, `command`, `completed`, and
-`errors`. Errors carry a processing stage and relevant module/package context.
-Scan reports contain per-module findings, including successfully scanned modules
-with no findings. Remediation reports contain grouped successful upgrade
-requests and skipped findings. Changes made indirectly by Go are not fully
-enumerated.
-
-With `--json-output`, the command first replaces the destination with an
-incomplete report, validating the destination before scanning or remediation.
-Final output is written through a temporary file in the same directory and
-renamed into place. The parent directory must exist and an existing destination
-is overwritten. Use a dedicated report path, never a project input file.
-
-- Execution errors return a nonzero exit code and, when report writing
-  succeeds, preserve partial results with `completed: false`.
-- A report-writing failure is itself a command error; an existing report must
-  not be assumed to represent the latest run.
-- A successful scan exits zero even when vulnerabilities are found.
-- `completed: true` means execution completed, not zero findings or verified
-  remediation. Ignore flags can hide findings from the report.
-
-A CI vulnerability gate must inspect the findings and apply its own policy;
-it cannot use a zero exit code alone as a clean security verdict.
-
-### 6.10 Operational considerations and limitations
-
-- **Network and disclosure:** Scanning sends dependency module paths and
-  versions to the public OSV API, not source contents. This can include private
-  module names; there is no automatic private-module exclusion. Use only where
-  that metadata disclosure is approved. Remediation also uses the configured
-  Go module proxy, checksum, and download infrastructure.
-- **Availability:** OSV requests are cancellation-aware, but the client has no
-  configured HTTP timeout or retry/backoff policy. Detail lookups use an
-  in-memory cache only; results can change as advisories are updated.
-- **Missing records:** A detail lookup returning HTTP 404 currently becomes an
-  empty record. Other HTTP and decode failures propagate as errors. Empty
-  enrichment can leave UNKNOWN severity or no fixed version; it is not proof
-  that the original finding was invalid.
-- **Inventory completeness:** Requirements-only scanning, incomplete replacement
-  handling, and workspace members outside the traversal root limit coverage.
-  Directory-walk errors for individual entries are currently skipped, so a
-  completed report is not a proof that every directory was inspected.
-- **Advisory interpretation:** Models preserve withdrawn status, package-level
-  severity, and review metadata, but the current enrichment does not explicitly
-  evaluate all of them. Only top-level severity from the selected CVE record is
-  scored. More records in OSV do not automatically mean complete enrichment.
-- **Scope and verification:** No toolchain or standard-library scan,
-  reachability assessment, aggregate safe-version plan, automatic rollback,
-  test execution, or post-remediation scan is implemented.
+| OSV.dev | `GET https://api.osv.dev/v1/vulns/{id}` |
+| Go vulnerability database | `GET https://vuln.go.dev/ID/{id}.json` |
+| CVE List V5 | `GET https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/{year}/{bucket}/{id}.json` |
+
+Each detail lookup tries OSV.dev first. If it fails, `GO-` IDs fall back to the
+Go database and `CVE-` IDs to CVE List V5; other IDs have no fallback.
+The CVE bucket replaces the final three digits of the numeric ID with `xxx`.
+Records are returned in the OSV model for Advisory to enrich findings with
+aliases, affected ranges, fixed versions, and severity.
+
+### 6.4 Remediation steps
+
+The [remediator](../pkg/workflow/remediate.go) performs these steps:
+
+1. Discover module manifests and their associated workspaces.
+2. Scan each module and apply the configured finding filters.
+3. Skip dependencies without a reported fixed version, or excluded by configured
+   severity and vulnerability-ID filters; record skip reasons.
+4. For each eligible dependency, run `go mod download <module>@<fixed-version>`
+   followed by `go get <module>@<fixed-version>`, using its summary fixed version.
+5. Record each successful upgrade request in the report.
+6. Run `go mod tidy` in the module directory only if an upgrade succeeded.
+7. Run `go work sync` in the associated workspace, if any, after updating the module.
