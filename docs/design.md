@@ -17,8 +17,8 @@ All the scanners except osv-scanner doesn't have support for remediation
 
 | Scanner | Overview | Gaps / Cons |
 | --- | --- | --- |
-| **govulncheck** | Official Go CLI for source call-path and binary-symbol analysis. Uses the Go database and runs locally or in CI. | Observed issues when running on windows. Reports only GO vuln IDs. Associated CVE ID detail needs to be queried by user. |
-| **Trivy** | Scans container images, filesystems, Go manifests, and Go binaries, including direct and indirect third-party dependencies. | Oobserved missing third-party CVEs. |
+| **govulncheck** | Official Go CLI for source call-path and binary-symbol analysis. Uses the Go database and runs locally or in CI. | Observed issues when running on windows. Reports only GO vuln IDs<br />Reports only vulnerabilities that are used in the code.<br />Associated CVE ID detail needs to be queried by user. |
+| **Trivy** | Scans container images, filesystems, Go manifests, and Go binaries, including direct and indirect third-party dependencies. | Missed reporting vulnerabilities for 3rd party modules. Ex: CVE-2026-111497<br /> |
 | **Comet** | The author reports accurate findings in an ADO pipeline. | No local binary or automated remediation was available in the evaluated deployment. |
 | **OSV-Scanner** | Cross-platform local CLI with Go scanning, OSV.dev advisory data, and experimental guided remediation. | Bulky and slow and observed gaps in detection |
 
@@ -36,54 +36,6 @@ Pipeline-based remediation tools typically requires committing configuration to 
 1. Dependabot: Go workspace support is added for Dependabot in https://github.com/Azure/azure-service-operator/pull/5780. This solution will be evaluated if it meets all requirements |
 2. Renovate: Last evaluation was over 1 year ago and configuration was always picked from main branch making it hard to onboard or evaluate quickly.
 
-Sources: [govulncheck documentation][govulncheck],
-[Go severity policy][go-security], [Trivy Go coverage][trivy-go],
-[OSV-Scanner installation][osv-install], and
-[OSV-Scanner guided remediation][osv-fix].
-
-### Interpreting differences between reports
-
-- **govulncheck:** Its source analysis uses a particular Go build configuration
-  and vulnerable-function information to reduce noise. A dependency-version
-  scanner may report an advisory that does not affect reachable application
-  code. Conversely, static analysis has documented limitations, including
-  reflection. Neither report should be interpreted without its analysis scope.
-- **Trivy:** It explicitly supports third-party Go modules. For modern Go
-  manifests it reads direct and indirect requirements from `go.mod`; database
-  coverage, scan target, detected version, configuration, and advisory timing
-  can all affect results. Its documented main-module and binary limitations
-  also matter. Reproduce the author's missing findings with a pinned scanner
-  version, advisory IDs, and input revision before attributing a cause.
-- **OSV-Scanner:** Calling OSV.dev's API does not require installing the scanner
-  or hosting the database. gocve reuses this API rather than building a new
-  vulnerability database. Its narrower Go-specific interface is a design
-  choice, not evidence that OSV-Scanner requires containers or cannot run
-  locally.
-
-### Microsoft proprietary and hosted solutions
-
-Comet is included because it is part of the author's engineering experience.
-No authoritative public documentation was located for the exact tool and
-deployment described. An owner-approved internal reference and an evaluation
-date are needed before treating its installation, coverage, or remediation
-constraints as established product facts.
-
-Separately, Microsoft's publicly documented
-[GitHub Advanced Security dependency scanning for Azure DevOps][ado-scanning]
-provides pipeline-based detection, alerts, and remediation guidance. Its
-documentation also describes Copilot Autofix for supported dependency alerts.
-It should not be assumed to be the same product as Comet, nor should a
-no-remediation observation about Comet be generalized to all Microsoft tooling.
-The relevant distinction for gocve is an independent, local Go CLI rather than
-a hosted alert-management workflow.
-
-**Positioning:** gocve offers a focused Go-module scan-and-upgrade workflow.
-It complements reachability analysis and enterprise scanners; it is not
-currently demonstrated to have more complete detection or lower resource usage
-than those tools. A future comparison should use the same dependency inputs,
-database timestamps, and treatment of aliases, and measure detection, upgrade
-success, binary size, runtime, and memory separately.
-
 ## 3. Vulnerability Overview
 
 ### 3.1 Terminology
@@ -95,8 +47,6 @@ success, binary size, runtime, and memory separately.
   system for publicly disclosed vulnerabilities. A `CVE-<year>-<number>` ID
   identifies an issue; it does not encode severity or prove that a particular
   application is exploitable.
-- **CNA (CVE Numbering Authority):** An organization authorized to assign CVE
-  identifiers and publish records within its scope.
 - **GO ID / GHSA ID:** Identifiers for records in the Go vulnerability database
   and GitHub Security Advisories, respectively. Their formats are
   `GO-<year>-<entry>` and `GHSA-xxxx-xxxx-xxxx`. They can be aliases of a CVE ID,
@@ -113,9 +63,11 @@ success, binary size, runtime, and memory separately.
   OSV's `related` and `upstream` relationships do not necessarily mean alias
   equivalence.
 
-See the [CVE record format][cve-schema], [OSV schema][osv-schema],
-[Go database specification][go-db], [GitHub advisory documentation][ghsa],
-and [NVD explanation][nvd-faq].
+
+
+#### Reporting
+
+![Vulnerability Reporting](.images/vuln-reporting.png)
 
 #### Severity and CVSS
 
@@ -152,96 +104,11 @@ one source: databases can import and enrich each other's records.
 
 | Database / service | Role and typical identifier | Distinctive details and limitations |
 | --- | --- | --- |
+| **GitHub Advisory Database / GHSA** | Package-aware advisories using `GHSA-xxxx-xxxx-xxxx`, also available in OSV format. | Reviewed advisories map issues to supported ecosystems, including Go, with affected/patched versions and available CVSS assessments. Can carry CVE and GO aliases. Review status and data completeness matter. |
 | **Go vulnerability database** (`vuln.go.dev`) | Go-specific advisory database using OSV JSON. Entries use `GO-<year>-<entry>`. | Go module paths, version ranges, fixed boundaries, aliases, and often affected import paths/symbols and OS/architecture constraints. Distinguishes reviewed and unreviewed records. Deliberately avoids severity labels. |
 | **CVE Program / CVE List** | Common identifiers and records published by CNAs. IDs use `CVE-<year>-<number>`. | Shared identity, descriptions, affected products/versions, and references across ecosystems. Records can include CVSS assessments, but precise Go module mapping and scores are not guaranteed. |
 | **NVD** | NIST's vulnerability database. Reuses CVE IDs rather than assigning a separate NVD ID. | Adds enrichment such as CVSS, CWE classifications, and CPE applicability. Product-oriented information is useful for context but is not a native Go module/version index. Enrichment availability and timing vary. |
-| **GitHub Advisory Database / GHSA** | Package-aware advisories using `GHSA-xxxx-xxxx-xxxx`, also available in OSV format. | Reviewed advisories map issues to supported ecosystems, including Go, with affected/patched versions and available CVSS assessments. Can carry CVE and GO aliases. Review status and data completeness matter. |
 | **OSV.dev** | Aggregates advisories and exposes package/version and ID lookup APIs. | A common API and format across source databases, preserving GO, CVE, GHSA, and other source identifiers. Some records use `OSV-...`; records do not all receive a new OSV-prefixed ID. Available metadata depends on the source record. |
-
-See the [Go database specification][go-db], [CVE record format][cve-schema],
-[NVD explanation][nvd-faq], [GitHub advisory documentation][ghsa], and
-[OSV data sources][osv-data].
-
-#### Go vulnerability database details
-
-The `vulndetail/provider/govulndb` client implements the vulnerability-detail
-provider interface using `GET https://vuln.go.dev/ID/{GO-ID}.json`. The
-[official API specification][go-db] also documents `.json.gz` responses and the
-`/index/db.json`, `/index/modules.json`, and `/index/vulns.json` endpoints.
-Individual records are already OSV, so the client decodes directly into the
-existing model without a separate Go database model or conversion.
-
-The provider validates GO IDs and honors request contexts. The advisory layer
-caches successful vulnerability-detail lookups by requested ID, including
-records returned by fallback providers; providers do not access the cache.
-HTTP failures (including 404), invalid JSON, mismatched IDs, and withdrawn
-records return errors and are not cached. Module identities, aliases, and
-affected/fixed version events are preserved. In particular, standard-library
-and Go command entries use `stdlib` and `toolchain`, respectively.
-Missing severity remains absent; the provider does not invent a CVSS score or
-follow aliases to another source. Extra OSV fields outside the current model
-are ignored. Provider selection remains unchanged, with OSV.dev as the default.
-
-#### CVE-to-OSV normalization
-
-The `vulndetail/provider/cvelistv5` client implements the vulnerability-detail
-provider interface using raw JSON from the official CVE List repository:
-`https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/{year}/{bucket}/{id}.json`.
-The bucket replaces the final three numeric ID digits with `xxx`, preserving
-leading zeros (for example, `CVE-2014-0160` uses `2014/0xxx`).
-The client validates IDs, honors request contexts, and converts records to OSV.
-Successful results are cached by the advisory layer, not the provider. HTTP failures,
-including 404, and decoding/conversion failures return errors; unlike the
-existing OSV.dev provider, a missing record is not an empty successful result.
-The default provider remains OSV.dev; this client is not yet wired into selection.
-
-`models.CVE.ToOSV` converts the subset of CVE JSON 5.x represented by
-`models.OSV`; it does not fetch records or change the configured provider.
-The model retains only CVE ID/state, affected package/version data, CVSS vectors,
-and reference URLs. ID/state are needed to identify records and reject withdrawn
-entries. It uses CNA affected entries and collects CVSS v2/v3/v4 vectors from
-both CNA and ADP containers. Existing severity utilities derive numeric scores
-and ratings from these vectors. Other metrics, such as SSVC, are not converted.
-
-Only Go package identities are supported: `packageName` with a recognized Go
-collection URL (`https://pkg.go.dev` or `https://golang.org/pkg`), or a
-versionless `pkg:golang/` PURL. Package/import paths are preserved, not guessed
-to be module roots. Product names are not used to invent package identities.
-Recognized GO/GHSA advisory references are treated as aliases:
-recognized URLs are `pkg.go.dev/vuln/GO-...`, `vuln.go.dev/ID/GO-...` (with or
-without `.json`), and GitHub global or repository security advisory URLs.
-Aliases from CNA/ADP references are deduplicated; arbitrary links are ignored.
-References alone do not guarantee that advisories describe the same issue.
-
-Explicit affected versions and semver ranges are converted, including inclusive
-upper bounds, unbounded ranges, and sorted status changes. Exclusive boundaries
-become OSV `limit` events and inclusive boundaries become `last_affected`;
-neither is promoted to a reported fix. Disjoint affected intervals remain
-separate OSV ranges. Rejected records, unknown version statuses, overlapping
-version entries, default-affected products, and unsupported identities/version
-schemes return errors rather than incomplete successful results. Missing CVSS
-data remains absent. Descriptions, provider metadata, and applicability
-constraints are not retained, and reference URLs are used only for aliases.
-
-**Why consult multiple record views?** They contain complementary information:
-Go-specific affected ranges and symbols can be more actionable for Go modules,
-while an aliased CVE or GHSA record may supply severity. Different curation
-policies, publication times, and mappings can also produce differences in
-coverage. Aliases help connect these views; they do not guarantee that every
-source has every field or has synchronized the latest update.
-
-The Go project's [severity-policy FAQ][go-severity] confirms that the Go database
-deliberately does not assign labels such as LOW or CRITICAL because impact
-depends heavily on application context. Missing severity means **unknown**,
-not LOW and not zero.
-
-### 3.3 Sample CVEs and scenarios
-
-To be filled in by the author with sample CVEs illustrating different scenarios.
-
-1. [GO-2026-6888](https://pkg.go.dev/vuln/GO-2026-6888) - Have associated CVE. 
-2. [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) - No associated CVE. So severity is unknown.
-3. [GO-2026-6974](https://pkg.go.dev/vuln/GO-2026-6974) - Govulncheck didn't report it our repo because the affected code path was not called. However scanners like trivy still reports it because the pacakge version is reported as affected.
 
 
 ## 4. Goals
@@ -317,32 +184,9 @@ prompt, automatic rollback, test run, or post-upgrade scan.
 
 ### 6.1 Advisory data access
 
-#### Database options
+#### Primary: OSV.Dev
 
-The databases serve different purposes. The Go database and GitHub Advisory
-Database provide ecosystem-specific package and version information. The CVE
-List provides common vulnerability identities, while NVD adds product-oriented
-enrichment. OSV.dev aggregates advisory records from multiple sources and
-provides a common interface for looking them up.
-
-A scanner can either download advisory data and match dependencies locally or
-send dependency identities to a provider's query API. The comparison below
-describes provider capabilities, not integrations already implemented in gocve.
-Package queries mean Go module paths and installed versions, not searches for
-an already-known CVE identifier.
-
-| Provider | Database download | Single-package query | Multi-package query |
-| --- | --- | --- | --- |
-| **Go vulnerability database** | `https://vuln.go.dev/vulndb.zip` contains indexes and OSV records. | No dedicated package/version endpoint; use the module index and match advisory ranges locally. | Match multiple dependencies locally against the same index and records. |
-| **GitHub Advisory Database / GHSA** | Public Git repository of OSV JSON records. | REST `/advisories` with `ecosystem=go` and `affects=package@version`. | Multiple `affects` filters, up to 1,000 packages subject to URL-length limits. |
-| **CVE Program / CVE List** | Git repository, daily baseline ZIPs, and hourly delta ZIPs. | No OSV-style matching service; implement package identification and version matching locally. | Requires client-side indexing and matching across downloaded records. |
-| **NVD** | Compressed JSON feeds with recent/modified updates. | Product/CPE searches, not native Go module/version matching. | Supports multiple known CVE IDs, not a native multi-package query. |
-| **OSV.dev** | Full-database or per-ecosystem ZIP, including Go; modification indexes support updates. | Native matching through `POST /v1/query`. | Native matching through `POST /v1/querybatch`. |
-
-#### Why OSV.dev is chosen
-
-OSV.dev fits gocve's lightweight, repository-focused workflow for the following
-reasons:
+OSV.dev is an open source aggregated vulnerability database and service. It fits the requirement of being  lightweight, repository-focused workflow for the following reasons:
 
 - **Aggregated advisory data:** It brings together records from sources
   including the Go vulnerability database and GitHub Advisory Database, as well
@@ -359,42 +203,20 @@ reasons:
   records in the OSV schema, preserving source IDs, aliases, affected ranges,
   and severity assessments when supplied. This supports correlating GO, CVE,
   and GHSA views without implementing a parser for each source format.
-- **Minimal local setup:** Online queries do not require installing another
-  scanner or downloading and maintaining a complete advisory database.
-  Published data exports also provide an option for a future offline design;
-  gocve does not currently implement that mode.
+- **No Rate Limiting**: No rate limiting on queries.
+- **OSV Format**: Provides vulnerability data in OSV format
 
-The alternatives remain useful. The Go database is a strong source of
-Go-specific ranges and symbol information, but a direct integration would need
-client-side version matching and a separate severity source. CVE and NVD are
-useful for identity and enrichment rather than native Go dependency discovery.
-GitHub is a viable package-query provider, including multi-package queries,
-but supplies its advisory view rather than OSV.dev's aggregation across
-sources. Its API returns a combined, paginated list that clients must associate
-with their input dependencies.
+#### Secondary: CVEList5 and GoVulnDB
 
-The choice is therefore based on aggregation, package-aware APIs, and reduced
-integration work, not a claim that OSV.dev is always more accurate or faster
-than the alternatives.
+Some CVE details are not populated in osv.dev. So these details are queried from 
 
-#### Current integration and trade-offs
+**CVE List 5** - CVE cache of the official CVE List in CVE JSON 5 format
 
-OSV.dev is gocve's only configured network advisory provider. The tool looks up
-different source records through that service; it does not independently call
-the Go database, CVE Services, NVD, or GitHub APIs.
+**Go Vulnerability DB** - Go package vulnerabilities
 
-Aggregation does not guarantee complete or synchronized metadata. gocve still
-needs alias correlation and source-selection logic, and currently has no
-direct-NVD fallback when an OSV record lacks a CVSS assessment. Online scanning
-also requires service availability and discloses dependency module paths and
-versions to OSV.dev. These trade-offs remain even though local database
-maintenance is avoided.
+#### 
 
-Sources: [OSV exports][osv-data], [OSV query][osv-query] and
-[batch query][osv-batch], [Go database API and download][go-db],
-[GitHub advisory API][ghsa-api] and [data repository][ghsa-data],
-[NVD API][nvd-api] and [feeds][nvd-feeds], and
-[CVE List downloads][cve-downloads].
+
 
 ### 6.2 Architecture and ownership
 
@@ -791,78 +613,3 @@ it cannot use a zero exit code alone as a clean security verdict.
 - **Scope and verification:** No toolchain or standard-library scan,
   reachability assessment, aggregate safe-version plan, automatic rollback,
   test execution, or post-remediation scan is implemented.
-
-### 6.11 Open design decisions
-
-These are follow-up decisions, not changes introduced by this document:
-
-1. Finalize goals and measurable lightweight-tool budgets.
-2. Reproduce the author's Trivy report differences and attach an approved
-   reference for the evaluated Comet deployment.
-3. Define severity-source precedence, provenance reporting, and fallback
-   behavior when CVE data lacks CVSS but GHSA data has it.
-4. Decide whether UNKNOWN severity should continue to block otherwise fixable
-   upgrades. Unknown is missing information, not evidence of low impact.
-5. Resolve effective dependency identities for replacements/workspaces and add
-   standard-library and toolchain handling.
-6. Consolidate findings into one verified target per dependency, including
-   multi-CVE groups, fix disagreements, and compatibility constraints.
-7. Define stricter completeness/error semantics, timeouts, retries, dry-run or
-   rollback expectations, and optional post-upgrade verification.
-
-### 6.12 References
-
-Public capabilities and example records were reviewed on 2026-11-30. Upstream
-documentation and advisory data evolve.
-
-- [govulncheck command documentation][govulncheck]
-- [Go vulnerability management and severity rationale][go-security]
-- [Go vulnerability database API and schema][go-db]
-- [Trivy Go coverage and data sources][trivy-go]
-- [OSV-Scanner installation][osv-install]
-- [OSV-Scanner experimental guided remediation and supported ecosystems][osv-fix]
-- [OSV.dev database exports and update indexes][osv-data]
-- [Microsoft dependency scanning for Azure DevOps][ado-scanning]
-- [CVE JSON record format][cve-schema]
-- [CVE List database downloads and deltas][cve-downloads]
-- [NVD CVE enrichment FAQ][nvd-faq]
-- [NVD vulnerability APIs][nvd-api]
-- [NVD database feeds][nvd-feeds]
-- [GitHub Advisory Database concepts][ghsa]
-- [GitHub global advisory API and package filters][ghsa-api]
-- [GitHub Advisory Database OSV records][ghsa-data]
-- [OSV schema][osv-schema]
-- [OSV single-package query API][osv-query]
-- [OSV batch query API and pagination][osv-batch]
-- [OSV advisory lookup API][osv-vuln]
-- [FIRST CVSS v3.1 specification][cvss-v3]
-- [FIRST CVSS v4.0 specification][cvss-v4]
-- Example records: [GO-2022-0603][example-go],
-  [CVE-2022-28948][example-cve], and [GHSA-hp87-p4gw-j4gq][example-ghsa].
-
-[govulncheck]: https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck
-[go-security]: https://go.dev/doc/security/vuln/
-[go-severity]: https://go.dev/doc/security/vuln/
-[go-db]: https://go.dev/doc/security/vuln/database
-[trivy-go]: https://trivy.dev/docs/latest/coverage/language/golang/
-[osv-install]: https://google.github.io/osv-scanner/installation/
-[osv-fix]: https://google.github.io/osv-scanner/experimental/guided-remediation/
-[osv-data]: https://google.github.io/osv.dev/data/
-[ado-scanning]: https://learn.microsoft.com/en-us/azure/devops/repos/security/github-advanced-security-dependency-scanning?view=azure-devops
-[cve-schema]: https://github.com/CVEProject/cve-schema/blob/main/schema/CVE_Record_Format.json
-[cve-downloads]: https://github.com/CVEProject/cvelistV5#how-to-download-the-cve-list
-[nvd-faq]: https://nvd.nist.gov/general/faq-sections/cve-faqs
-[nvd-api]: https://nvd.nist.gov/developers/vulnerabilities
-[nvd-feeds]: https://nvd.nist.gov/vuln/data-feeds
-[ghsa]: https://docs.github.com/en/code-security/concepts/vulnerability-reporting-and-management/github-advisory-database
-[ghsa-api]: https://docs.github.com/en/rest/security-advisories/global-advisories
-[ghsa-data]: https://github.com/github/advisory-database
-[osv-schema]: https://ossf.github.io/osv-schema/
-[osv-query]: https://google.github.io/osv.dev/post-v1-query/
-[osv-batch]: https://google.github.io/osv.dev/post-v1-querybatch/
-[osv-vuln]: https://google.github.io/osv.dev/get-v1-vulns/
-[cvss-v3]: https://www.first.org/cvss/v3.1/specification-document
-[cvss-v4]: https://www.first.org/cvss/v4.0/specification-document
-[example-go]: https://api.osv.dev/v1/vulns/GO-2022-0603
-[example-cve]: https://api.osv.dev/v1/vulns/CVE-2022-28948
-[example-ghsa]: https://api.osv.dev/v1/vulns/GHSA-hp87-p4gw-j4gq

@@ -17,12 +17,14 @@ func (r *Workflow) Remediate(ctx context.Context) (err error) {
 		return err
 	}
 
+	// Remediate each discovered module manifest
 	for _, manifest := range manifestList {
 		updated, err := r.remediateForManifest(ctx, manifest.Path)
 		if err != nil {
 			return err
 		}
 
+		// Sync workspace to propagate module upgrades to all modules in the workspace.
 		if updated {
 			if err := oscmd.SyncWorkspace(ctx, manifest.WorkspacePath, r.logger); err != nil {
 				return err
@@ -75,31 +77,27 @@ func (r *Workflow) remediateForManifest(ctx context.Context, manifestPath string
 	return
 }
 
-func (r *Workflow) skipVulnerability(modVuln *models.ModuleVulnerabilities) (reason string, skip bool) {
+func (r *Workflow) skipVulnerability(modVuln *models.ModuleVulnerabilities) (string, bool) {
 
 	if modVuln.Summary.MaxFixedVersion == "" {
-		skip, reason = true, "no_fixed_version"
-		return
+		return "no_fixed_version", true
 	}
-	if r.config.IgnoreUnknownSeverity && strings.ToLower(modVuln.Summary.MaxSeverity) == "unknown" {
-		skip, reason = true, "unknown_severity"
-		return
-	}
-	if len(r.config.Vulns) > 0 {
-		found := slices.ContainsFunc(r.config.Vulns, modVuln.HasAlias)
 
-		if !found {
-			skip, reason = true, "not_in_user_specified_vulns_list"
-			return
+	if r.config.IgnoreUnknownSeverity && strings.ToLower(modVuln.Summary.MaxSeverity) == "unknown" {
+		return "unknown_severity", true
+	}
+
+	if len(r.config.Vulns) > 0 {
+		if !slices.ContainsFunc(r.config.Vulns, modVuln.HasAlias) {
+			return "not_in_user_specified_vulns_list", true
 		}
 	}
 
 	if len(r.config.SkipVulns) > 0 {
 		if slices.ContainsFunc(r.config.SkipVulns, modVuln.HasAlias) {
-			skip, reason = true, "in_skip_vulns_list"
-			return
+			return "in_skip_vulns_list", true
 		}
 	}
 
-	return
+	return "", false
 }

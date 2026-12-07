@@ -34,21 +34,6 @@ func New(_ string, cache *cache.Cache, logger *logger.Logger, config models.Conf
 	}
 }
 
-func (a *Advisory) GetVulnerability(ctx context.Context, id string) (models.OSV, error) {
-	if id == "" {
-		return models.OSV{}, fmt.Errorf("vulnerability ID cannot be empty")
-	}
-	if vuln, ok := a.cache.GetVulnerability(id); ok {
-		return vuln, nil
-	}
-	vuln, err := a.vulnDetailClient.GetVulnerability(ctx, id)
-	if err != nil {
-		return models.OSV{}, err
-	}
-	a.cache.SetVulnerability(id, vuln)
-	return vuln, nil
-}
-
 func (a *Advisory) DiscoverVulnerabilities(ctx context.Context, modules []models.Module) ([]*models.ModuleVulnerabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -156,39 +141,40 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 	// Enrich vulnerability summary details
 	for _, mod := range modVulns {
 		for i := range mod.Vulnerabilities {
+
+			var cveVulnDetail, goVulnDetail, ghsaVulnDetail models.OSV
 			severityStr, fixedVersion := "UNKNOWN", ""
 			vuln := &mod.Vulnerabilities[i]
 			goVulnID, cveVulnID, ghsaVulnID := findVulnerabilityIDs(vuln.ID, vuln.Aliases)
-			var cveVulnDetail, goVulnDetail, ghsaVulnDetail models.OSV
+
 			if cveVulnID != "" {
-				// Prefer CVE ID over other IDs for the vulnerability
+				// Prefer CVE ID as root identifier for the vulnerability
 				vuln.ID = cveVulnID
-				var err error
 				if cveVulnDetail, err = a.GetVulnerability(ctx, cveVulnID); err != nil {
-					return fmt.Errorf("get vulnerability: %w", err)
+					return
 				}
 			}
 
+			// Prefer Go vulnerability details over GHSA if available for fixed version lookup
 			if goVulnID != "" {
 				if goVulnDetail, err = a.GetVulnerability(ctx, goVulnID); err != nil {
-					return fmt.Errorf("get vulnerability: %w", err)
+					return
 				}
 				// Find fixed version from Go vulnerability details
 				if fixedVersion, err = fixedversion.Find(goVulnDetail.Affected, mod.Name, mod.Version); err != nil {
-					return fmt.Errorf("find fixed version for %s@%s: %w", mod.Name, mod.Version, err)
+					return
 				}
 			} else if ghsaVulnID != "" {
 				if ghsaVulnDetail, err = a.GetVulnerability(ctx, ghsaVulnID); err != nil {
-					return fmt.Errorf("get vulnerability: %w", err)
+					return
 				}
 				if fixedVersion, err = fixedversion.Find(ghsaVulnDetail.Affected, mod.Name, mod.Version); err != nil {
-					return fmt.Errorf("find fixed version for %s@%s: %w", mod.Name, mod.Version, err)
+					return
 				}
 			}
 
-			// Caluclate severity for the vulnerability
 			if severityStr, err = severity.CalculateSeverity(cveVulnDetail.Severity); err != nil {
-				return fmt.Errorf("calculate severity score: %w", err)
+				return
 			}
 
 			if fixedVersion != "" && !strings.HasPrefix(fixedVersion, "v") {
@@ -204,7 +190,22 @@ func (a *Advisory) EnrichWithFixedVersionAndSeverity(ctx context.Context, modVul
 			mod.Summary.MaxSeverity = severity.GetHighestSeverity(mod.Summary.MaxSeverity, severityStr)
 		}
 	}
-	return nil
+	return
+}
+
+func (a *Advisory) GetVulnerability(ctx context.Context, id string) (models.OSV, error) {
+	if id == "" {
+		return models.OSV{}, fmt.Errorf("vulnerability ID cannot be empty")
+	}
+	if vuln, ok := a.cache.GetVulnerability(id); ok {
+		return vuln, nil
+	}
+	vuln, err := a.vulnDetailClient.GetVulnerability(ctx, id)
+	if err != nil {
+		return models.OSV{}, err
+	}
+	a.cache.SetVulnerability(id, vuln)
+	return vuln, nil
 }
 
 func findVulnerabilityIDs(vulnID string, aliases []string) (goID, cveID, ghsaID string) {
