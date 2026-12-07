@@ -17,16 +17,23 @@ type Workflow struct {
 	cache          *cache.Cache
 	logger         *logger.Logger
 	config         models.Config
+	report         *models.Report
 }
 
 func NewWorkflow(config models.Config) *Workflow {
 	cache := cache.NewCache()
 	logger := logger.NewLogger(config.Debug)
+	report := models.New(config.Command)
 	return &Workflow{
 		advisoryClient: advisory.New("osv", cache, logger, config),
 		manifestClient: gomanifest.New(logger),
 		cache:          cache,
 		logger:         logger,
 		config:         config,
+		report:         &report,
 	}
+}
+
+func (w *Workflow) GetReport() *models.Report {
+	return w.report
 }

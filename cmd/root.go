@@ -81,7 +81,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 	}
 
 	wf := workflow.NewWorkflow(config)
-	return runWithJSONReport(cmd, models.NewScanResult(), func() (models.ScanResult, error) {
+	return runWithJSONReport(cmd, wf, func() error {
 		return wf.Scan(cmd.Context())
 	})
 }
@@ -93,12 +93,8 @@ func runRemediation(cmd *cobra.Command, args []string) error {
 	}
 
 	wf := workflow.NewWorkflow(config)
-	initial := models.NewRemediationResult()
-	initial.Command = cmd.Name()
-	return runWithJSONReport(cmd, initial, func() (models.RemediationResult, error) {
-		result, err := wf.Remediate(cmd.Context())
-		result.Command = cmd.Name()
-		return result, err
+	return runWithJSONReport(cmd, wf, func() error {
+		return wf.Remediate(cmd.Context())
 	})
 }
 
@@ -109,8 +105,6 @@ func runUpgradeModules(cmd *cobra.Command, args []string) error {
 	}
 
 	wf := workflow.NewWorkflow(config)
-	initial := models.NewRemediationResult()
-	initial.Command = cmd.Name()
 	return wf.UpgradeModules(cmd.Context())
 }
 
@@ -127,8 +121,10 @@ func buildConfig(cmd *cobra.Command) (models.Config, error) {
 	if err != nil {
 		return models.Config{}, err
 	}
+	command := cmd.Name()
 	config := models.Config{
 		Path:     path,
+		Command:  command,
 		SkipDirs: skipDirs,
 		Debug:    debug,
 	}

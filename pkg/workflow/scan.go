@@ -3,49 +3,39 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	"github.com/bgriddaluru/gocve/pkg/formatter/table"
 	"github.com/bgriddaluru/gocve/pkg/gomanifest"
 	"github.com/bgriddaluru/gocve/pkg/models"
 )
 
-func (s *Workflow) Scan(ctx context.Context) (result models.ScanResult, err error) {
-	result = models.NewScanResult()
-	defer func() {
-		result.Completed = err == nil
-		sort.Slice(result.ModuleResults, func(i, j int) bool { return result.ModuleResults[i].Path < result.ModuleResults[j].Path })
-	}()
+func (s *Workflow) Scan(ctx context.Context) (err error) {
+
 	if err := ctx.Err(); err != nil {
-		result.AddError("scan", "", "", err)
-		return result, err
+		return err
 	}
 
 	moduleClient := gomanifest.New(s.logger)
 	manifestList, err := moduleClient.GetManifests(ctx, s.config.Path, s.config.SkipDirs)
 	if err != nil {
 		s.logger.Error("Failed to discover module manifest:", err)
-		result.AddError("discover", "", "", err)
-		return result, err
+		return err
 	}
 
 	for _, manifest := range manifestList {
 		s.logger.Debug("Module Path:", manifest.Path)
-		vulns, err := s.ScanModule(ctx, manifest.Path)
-		if err != nil {
-			result.AddError("scan", manifest.Path, "", err)
-			return result, err
+		if _, err := s.ScanModule(ctx, manifest.Path); err != nil {
+			return err
 		}
-		result.ModuleResults = append(result.ModuleResults, models.NewModuleScanResult(manifest.Path, vulns))
 	}
 
 	if err := ctx.Err(); err != nil {
-		result.AddError("scan", "", "", err)
-		return result, err
+		return err
 	}
-	return result, nil
+	return nil
 }
 
+// TODO: Filter vulnerabilities
 func (s *Workflow) ScanModule(ctx context.Context, manifestPath string) ([]*models.ModuleVulnerabilities, error) {
 	s.logger.Info("Scanning Module for vulnerabilities:", manifestPath)
 	moduleClient := gomanifest.New(s.logger)
@@ -65,6 +55,7 @@ func (s *Workflow) ScanModule(ctx context.Context, manifestPath string) ([]*mode
 	} else {
 		s.logger.Info("\t No vulnerabilities found in module:", manifestPath)
 	}
-	s.logger.Debug("-----------------------------")
+
+	s.report.AddModuleVulnerabilities(manifestPath, vulns)
 	return vulns, nil
 }

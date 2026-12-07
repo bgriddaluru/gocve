@@ -6,30 +6,30 @@ import (
 )
 
 type ManifestInfo struct {
-	Path          string
-	WorkspacePath string
+	Path          string `json:"manifest_path"`
+	WorkspacePath string `json:"workspace_path"`
 }
 
 type Module struct {
-	Name    string
-	Version string
+	Name    string `json:"module"`
+	Version string `json:"installed_version"`
 }
 
 type VulnerabilitySummary struct {
-	MaxSeverity     string
-	MaxFixedVersion string
+	MaxSeverity     string `json:"severity"`
+	MaxFixedVersion string `json:"fixed_version"`
 }
 
 type Vulnerability struct {
-	ID      string
-	Aliases []string
+	ID      string   `json:"vulnerability_id"`
+	Aliases []string `json:"aliases"`
 	VulnerabilitySummary
 }
 
 type ModuleVulnerabilities struct {
 	Module
-	Vulnerabilities []Vulnerability
-	Summary         VulnerabilitySummary
+	Vulnerabilities []Vulnerability      `json:"vulnerabilities"`
+	Summary         VulnerabilitySummary `json:"summary"`
 }
 
 func (m ModuleVulnerabilities) IterateAliases() iter.Seq[string] {

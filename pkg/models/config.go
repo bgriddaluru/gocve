@@ -3,6 +3,8 @@ package models
 type Config struct {
 	// Path to the Go repository
 	Path string
+	// Command to run (e.g., "scan", "remediate", "upgrade-modules")
+	Command string
 	// Directory names to skip (comma-separated or repeated)
 	SkipDirs []string
 	// Enable debug logging

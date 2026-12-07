@@ -8,27 +8,31 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bgriddaluru/gocve/pkg/workflow"
 	"github.com/spf13/cobra"
 )
 
-func runWithJSONReport[T any](cmd *cobra.Command, initial T, run func() (T, error)) error {
+func runWithJSONReport(cmd *cobra.Command, wf *workflow.Workflow, run func() error) error {
 	path, err := cmd.Flags().GetString("json-output")
 	if err != nil {
 		return err
 	}
 	if path == "" && !cmd.Flags().Changed("json-output") {
-		_, err := run()
-		return err
+		return run()
 	}
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("--json-output requires a nonempty file path")
 	}
+	report := wf.GetReport()
+	report.Command = cmd.Name()
+	report.Completed = false
 	// Replace stale results and validate the destination before any remediation.
-	if err := writeJSONReport(path, initial); err != nil {
+	if err := writeJSONReport(path, report); err != nil {
 		return err
 	}
-	result, runErr := run()
-	return errors.Join(runErr, writeJSONReport(path, result))
+	runErr := run()
+	report.Completed = runErr == nil
+	return errors.Join(runErr, writeJSONReport(path, report))
 }
 
 func writeJSONReport(path string, result any) (err error) {
