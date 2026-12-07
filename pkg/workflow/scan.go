@@ -35,7 +35,6 @@ func (s *Workflow) Scan(ctx context.Context) (err error) {
 	return nil
 }
 
-// TODO: Filter vulnerabilities
 func (s *Workflow) ScanModule(ctx context.Context, manifestPath string) ([]*models.ModuleVulnerabilities, error) {
 	s.logger.Info("Scanning Module for vulnerabilities:", manifestPath)
 	moduleClient := gomanifest.New(s.logger)
@@ -49,7 +48,7 @@ func (s *Workflow) ScanModule(ctx context.Context, manifestPath string) ([]*mode
 	if err != nil {
 		return nil, fmt.Errorf("query vulnerabilities for module %s: %w", manifestPath, err)
 	}
-	// s.filterVulnerabilities(vulns)
+
 	if len(vulns) != 0 {
 		table.PrintPackageVulnerabilities(vulns)
 	} else {

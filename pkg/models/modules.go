@@ -2,7 +2,7 @@ package models
 
 import (
 	"fmt"
-	"iter"
+	"slices"
 )
 
 type ManifestInfo struct {
@@ -32,16 +32,13 @@ type ModuleVulnerabilities struct {
 	Summary         VulnerabilitySummary `json:"summary"`
 }
 
-func (m ModuleVulnerabilities) IterateAliases() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for _, vuln := range m.Vulnerabilities {
-			for _, alias := range vuln.Aliases {
-				if !yield(alias) {
-					return
-				}
-			}
+func (m ModuleVulnerabilities) HasAlias(alias string) bool {
+	for _, vuln := range m.Vulnerabilities {
+		if slices.Contains(vuln.Aliases, alias) {
+			return true
 		}
 	}
+	return false
 }
 
 func (m ModuleVulnerabilities) GetAliases() []string {

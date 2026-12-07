@@ -86,13 +86,8 @@ func (r *Workflow) skipVulnerability(modVuln *models.ModuleVulnerabilities) (rea
 		return
 	}
 	if len(r.config.Vulns) > 0 {
-		found := false
-		for alias := range modVuln.IterateAliases() {
-			if slices.Contains(r.config.Vulns, alias) {
-				found = true
-				break
-			}
-		}
+		found := slices.ContainsFunc(r.config.Vulns, modVuln.HasAlias)
+
 		if !found {
 			skip, reason = true, "not_in_user_specified_vulns_list"
 			return
@@ -100,11 +95,9 @@ func (r *Workflow) skipVulnerability(modVuln *models.ModuleVulnerabilities) (rea
 	}
 
 	if len(r.config.SkipVulns) > 0 {
-		for alias := range modVuln.IterateAliases() {
-			if slices.Contains(r.config.SkipVulns, alias) {
-				skip, reason = true, "in_skip_vulns_list"
-				return
-			}
+		if slices.ContainsFunc(r.config.SkipVulns, modVuln.HasAlias) {
+			skip, reason = true, "in_skip_vulns_list"
+			return
 		}
 	}
 
