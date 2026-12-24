@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 
 	"github.com/bgriddaluru/gocve/pkg/models"
@@ -20,9 +21,16 @@ import (
 var Version = "dev"
 
 var rootCmd = &cobra.Command{
-	Use:     "gocve",
-	Short:   "Scan vulnerabilities, remediate findings, and upgrade Go dependencies",
-	Version: Version,
+	Use:   "gocve",
+	Short: "Scan vulnerabilities, remediate findings, and upgrade Go dependencies",
+}
+
+func resolveVersion(version string, info *debug.BuildInfo) string {
+	// A downloaded module has a checksum; a local build can have a VCS version without one.
+	if version == "dev" && info != nil && info.Main.Sum != "" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return version
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
@@ -37,6 +45,9 @@ func Execute() {
 }
 
 func init() {
+	info, _ := debug.ReadBuildInfo()
+	rootCmd.Version = resolveVersion(Version, info)
+
 	scanCmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Scan vulnerabilities in Go repositories",

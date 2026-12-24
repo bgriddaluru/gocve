@@ -65,7 +65,8 @@ Display the installed version:
 gocve --version
 ```
 
-Release binaries report the release version; local builds report `dev`.
+GitHub release binaries and binaries installed with `go install ...@version`
+report their version. Local source builds report `dev`.
 
 ### Scan
 
